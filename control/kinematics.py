@@ -93,13 +93,13 @@ def fingertip_offset_matrix(inverse: bool = False) -> np.ndarray:
 # tool modelled 46 mm short, so the physical tip actually reached ~ -26 mm
 # and pressed into the table. Correcting the tool length to 209.5 mm made
 # the clamp mean what it says and lifted the reachable floor by that 46 mm;
-# 0.005 puts the fingertip 5 mm above z = 0 instead.
+# 0.005 put the fingertip 5 mm above z = 0; now -0.005, 5 mm below it.
 #
 # Change the gripper geometry and this number changes meaning with it.
 #
 # NOTE this is enforced ONLY on the spacemouse teleop path. robot_server's
 # servo/goto, control/takeover.py and the pi0.5 policy do not clamp z at all.
-MIN_Z = 0.005
+MIN_Z = -0.005
 # Normalization constant for the gripper value.
 GRIPPER_NORM_CONST = 0.05
 

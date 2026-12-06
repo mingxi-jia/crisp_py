@@ -1,0 +1,8 @@
+{
+  "_comment": "teleop on pod_insertion. ./scripts/start_all.sh --config pod_insertion_teleop",
+  "controller": "teleop",
+  "task": "pod_insertion",
+  "home": true,
+  "ff-force-z": -2,
+  "integral": true
+}

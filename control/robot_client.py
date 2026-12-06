@@ -220,7 +220,7 @@ class RobotClient:
     def servo_joint(self, q) -> dict:
         """Set one joint-position target and return immediately.
 
-        Needs a server started with --ctrl-space joint.
+        Needs a server started with --controller joint.
         """
         q = np.asarray(q, dtype=np.float64)
         return self._post("servo_joint", {"q": q.tolist()})
@@ -248,6 +248,55 @@ class RobotClient:
     def cameras_status(self) -> dict:
         """Per-camera health, including which cameras are stale."""
         return self._post("cameras/status")
+
+    def robot_config(self) -> dict:
+        """The server's robot-side settings: control space, impedance profile
+        and parameters as loaded, home pose, gripper stroke."""
+        return self._post("robot/config")
+
+    def marks(self) -> dict:
+        """What was drawn on the camera feeds in /panel: {"marks": {camera:
+        [shape, ...]}, "updated"}. Coordinates are fractions of the image."""
+        r = self._session.get(f"{self.url}/marks", timeout=self.timeout)
+        r.raise_for_status()
+        return r.json()
+
+    def cameras_info(self) -> dict:
+        """Per-camera configuration and factory calibration, and the cameras
+        config file the server was started with."""
+        return self._post("cameras/info")
+
+    def get_frames(self, cams=None, ir=None, wait_cam=None, after=None,
+                   timeout: float = 0.0) -> dict:
+        """One frameset per camera: {name: {rgb, ir_left, ir_right, stamp, ts_ms,
+        frame_no}}. ir_left / ir_right are None for cameras without IR or left
+        out of `ir` (a list of names; None = every camera streaming IR). A stale
+        camera is absent. wait_cam + after: block up to `timeout` s until that
+        camera has a frame newer than frame number `after`."""
+        import io
+
+        params = {}
+        if cams:
+            params["cams"] = ",".join(cams)
+        if ir is not None:
+            params["ir"] = ",".join(ir)
+        if wait_cam is not None and after is not None:
+            params |= {"wait_cam": wait_cam, "after": int(after), "timeout": float(timeout)}
+        r = self._session.get(f"{self.url}/frames", params=params, timeout=self.timeout)
+        if r.status_code == 503:
+            return {}
+        if r.status_code != 200:
+            try:
+                raise RuntimeError(f"frames failed: {r.json().get('error')}")
+            except ValueError:
+                r.raise_for_status()
+        z = np.load(io.BytesIO(r.content))
+        return {str(n): {"rgb": z[f"{n}/rgb"],
+                         "ir_left": z[f"{n}/ir_left"] if f"{n}/ir_left" in z.files else None,
+                         "ir_right": z[f"{n}/ir_right"] if f"{n}/ir_right" in z.files else None,
+                         "stamp": float(z[f"{n}/stamp"]), "ts_ms": float(z[f"{n}/ts_ms"]),
+                         "frame_no": int(z[f"{n}/frame_no"])}
+                for n in z["cameras"]}
 
     def restart_cameras(self) -> dict:
         """Stop and relaunch the camera nodes. Blocking on the stop."""

@@ -1,7 +1,26 @@
+# The rig's camera calibration -- the only calibration file. Every tool and
+# every policy reads this one.
+#
 # for quaternion, we use the format [x, y, z, w]
+#
+# Per camera:
+#   d      distortion, plumb_bob [k1, k2, p1, p2, k3]. The device reports the
+#          same coefficients at every resolution.
+#   k      3x3 intrinsics (row-major), one entry per image size "WxH". Look K
+#          up by the exact size of the image in hand; it is never scaled. A
+#          size with no entry is an error, not a guess.
+#            848x480  factory values, read off each device with pyrealsense2
+#                     on 2026-12-03. How the cameras stream and record.
+#            480x270  the K every policy was trained with: they shrink 848x480
+#                     recordings with deploy/sphere/ffs_depth.small.
+#                     cam3/cam4: exactly the device's 480x270. cam1/cam2: fx/fy are
+#                     ~0.08% below what the device reports today (cx/cy exact);
+#                     left as trained.
+#          Do not derive one size from the other: the D455's 480x270 is a uniform
+#          scale plus a ~1.5 px vertical crop, and the D405's (cam4) is a different
+#          sensor mode whose focal length is 0.7% off any scaling of its 848x480.
+#   t, q   pose. Static cameras: camera -> robot base. cam4: camera -> `frame`.
 cam1:
-  height: 270
-  width: 480
   distortion_model: plumb_bob
   d:
     - -0.05571987107396126
@@ -10,19 +29,46 @@ cam1:
     - 0.0002807408745866269
     - -0.021903323009610176
   k:
-    - 239.0280303955078
-    - 0.0
-    - 238.82595825195312
-    - 0.0
-    - 238.77781677246094
-    - 133.7902069091797
-    - 0.0
-    - 0.0
-    - 1.0
+    848x480: [422.627197265625, 0.0, 421.92584228515625, 0.0, 422.1848449707031, 237.86270141601562, 0.0, 0.0, 1.0]
+    480x270: [239.0280303955078, 0.0, 238.82595825195312, 0.0, 238.77781677246094, 133.7902069091797, 0.0, 0.0, 1.0]
+  # 2026-11-17: aligned to cam3 using the table (live FFS clouds,
+  # scripts/live_ffs_pcd.py), starting from the pre-ICP pose below:
+  #   table plane     -> height, roll, pitch   (was 3.5 cm low, tilted 2.3 deg; now
+  #                      matches cam3's plane to 0.1 mm / 0.01 deg)
+  #   black-mat/wood  -> x, yaw (both mat edges, over the stretch both cameras see;
+  #   edge lines         now +6.0 / -1.6 mm, 0.2 / 0.3 deg from cam3. The +/- split
+  #                      is cam3 seeing the mat ~7 mm wider -- a depth-scale
+  #                      difference no rigid pose can remove)
+  #   y               -> unchanged: the two mat edges both run along y, so the table
+  #                      cannot observe it
+  # Net change from pre-ICP: 1.66 deg, (+10.9, -3.9, +23.4) mm.
   t:
-    - 0.50
-    - 0.49
-    - 0.638426
+    - 0.510948
+    - 0.486121
+    - 0.661858
+  q:
+    - -0.0024942
+    - -0.9499301
+    - 0.3112500
+    - -0.0273872
+  # t/q: 11-01 refit (fit_cam1.py, ICP onto cam2 + cam3), 11.7 mm / 1.82 deg from the
+  # pose above. The retired party_host / coffee policies were trained with it
+  # (third_party/egoNPC/.../camera_info_cam1fit.yaml).
+  #   t: [0.5190546918467721, 0.4944139667857063, 0.6631519840333575]
+  #   q: [0.016706016908062803, 0.9506026237671598, -0.30927145486246255, 0.020657393187796375]
+  # t: # ICP vs cam2+cam3 (superseded: cam2 was 3.6 deg off in yaw, which the ICP split the difference with)
+  #   - 0.460496
+  #   - 0.490161
+  #   - 0.661106
+  # q: # ICP
+  #   - 0.0438312
+  #   - -0.9489531
+  #   - 0.3095660
+  #   - -0.0416614
+  # t: # pre-ICP
+  #   - 0.50
+  #   - 0.49
+  #   - 0.638426
   # q: # Original
   #   - -0.013
   #   - 0.946
@@ -31,27 +77,25 @@ cam1:
   # q: # 1st attempt
   #   - -0.0365196
   #   - -0.9451769
-  #   - 0.3208123 
+  #   - 0.3208123
   #   - -0.04885
   # q: # 2nd attempt
   #   - -0.0117653
   #   - -0.945809
   #   - 0.3219811
   #   - -0.0404353
-  # q: 
+  # q:
   #   - -0.0053706
   #   - -0.9458669
   #   - 0.3222472
   #   - -0.0382576
-  q:
-    - -0.0098434
-    - -0.9486091
-    - 0.313811
-    - -0.0395789
+  # q: # pre-ICP
+  #   - -0.0098434
+  #   - -0.9486091
+  #   - 0.313811
+  #   - -0.0395789
 
 cam2:
-  height: 270
-  width: 480
   distortion_model: plumb_bob
   d:
     - -0.05574629828333855
@@ -60,39 +104,32 @@ cam2:
     - 0.0007119299843907356
     - -0.021328549832105637
   k:
-    - 241.43362426757812
-    - 0.0
-    - 241.46742248535156
-    - 0.0
-    - 241.1495361328125
-    - 135.84083557128906
-    - 0.0
-    - 0.0
-    - 1.0
+    848x480: [426.8808898925781, 0.0, 426.5924377441406, 0.0, 426.3786315917969, 241.4854736328125, 0.0, 0.0, 1.0]
+    480x270: [241.43362426757812, 0.0, 241.46742248535156, 0.0, 241.1495361328125, 135.84083557128906, 0.0, 0.0, 1.0]
+  # 2026-11-17: aligned to cam3 using the table, same procedure as cam1. It was
+  # the camera actually off: its mat edges sat 3-5.6 deg rotated from cam3's and
+  # cam1's (which agreed). Now +5.1 / -1.8 mm from cam3 on the two edges, table plane
+  # within 0.7 mm; y unchanged. Net change: 3.69 deg, (-31.2, -2.4, -2.4) mm.
   t:
-    - 0.5704066120949027
-    - -0.4932346435888793
-    - 0.6911216083850795
+    - 0.539210
+    - -0.495627
+    - 0.688721
   q:
-    - -0.9523554
-    - -0.0328953 
-    - 0.022384 
-    - 0.3023839
-
-
-
-
-
-
-
-
-
-
-
+    - -0.9522121
+    - -0.0039849
+    - 0.0084420
+    - 0.3052950
+  # t: # before table alignment
+  #   - 0.5704066120949027
+  #   - -0.4932346435888793
+  #   - 0.6911216083850795
+  # q:
+  #   - -0.9523554
+  #   - -0.0328953
+  #   - 0.022384
+  #   - 0.3023839
 
 cam3:
-  height: 270
-  width: 480
   distortion_model: plumb_bob
   d:
     - -0.05411041900515556
@@ -101,15 +138,8 @@ cam3:
     - 0.00034587684785947204
     - -0.02144884504377842
   k:
-    - 241.9549102783203
-    - 0.0
-    - 241.23287963867188
-    - 0.0
-    - 241.7293701171875
-    - 137.0078125
-    - 0.0
-    - 0.0
-    - 1.0
+    848x480: [427.45367431640625, 0.0, 426.1780700683594, 0.0, 427.05523681640625, 243.547119140625, 0.0, 0.0, 1.0]
+    480x270: [241.9549102783203, 0.0, 241.23287963867188, 0.0, 241.7293701171875, 137.0078125, 0.0, 0.0, 1.0]
   t:
     - 1.260047
     - -0.01
@@ -120,45 +150,20 @@ cam3:
     - 0.3235543
     - 0.3412652
 
-# cam4 -- the in-hand D405. NOT YET CALIBRATED: filling this in turns on the
-# predicted-trajectory overlay for the wrist view, and nothing else changes.
-#
-# Unlike the entries above, a camera on the gripper has no fixed pose in the
-# robot base frame, so `t`/`q` here are relative to the link it is bolted to
-# and `frame:` names that link. deploy/pi05/overlay.py composes them with
-# forward kinematics every frame:
+# cam4 -- the in-hand D405 (218722271574). A camera on the gripper has no fixed
+# pose in the robot base frame, so `t`/`q` here are relative to the link it is
+# bolted to and `frame:` names that link. deploy/pi05/overlay.py composes them
+# with forward kinematics every frame:
 #
 #     T_base_cam(q) = FK(q, frame) @ (q_xyzw, t)
 #
-# k/d are the device's own intrinsics for the streaming profile -- factory
-# values, nothing to measure: read them from the SDK with the camera free, or
-# from /cam4/color/camera_info under the ROS backend.
-#
-# t/q are the hand-eye transform and do have to be measured (a fiducial in
-# view over several arm poses, cv2.calibrateHandEye), or taken off the mount
-# drawing if it is trustworthy. A sanity check that needs no target: with a
-# correct transform the gripper's own fingers sit still in the wrist image
-# however the arm moves, and the drawn fingertip lands on them.
-#
-# cam4:
-#   height: 270
-#   width: 480
-#   frame: fr3_hand_tcp          # the link the camera rides
-#   distortion_model: plumb_bob
-#   d: [...]
-#   k: [...]
-#   t: [...]                     # camera position in the `frame` above [m]
-#   q: [...]                     # camera orientation in it, [x, y, z, w]
-
-# inhand (218722271574) factory intrinsics at 480x270, model distortion.inverse_brown_conrady. Read off the device, not measured.
-# Extrinsics (frame/t/q) come from scripts/calibrate_handeye.py; until they are here
-# the panel will not draw a trajectory on this camera.
-# Hand-eye calibration: 13 views, 0.22 px reprojection, target stationary to 12.8 mm / 2.72 deg.
-# Hand-eye calibration: 12 views, 0.18 px reprojection, target stationary to 10.1 mm / 2.95 deg.
-# Hand-eye calibration: 12 views, 0.18 px reprojection, target stationary to 10.1 mm / 2.95 deg.
+# k/d are factory values (model distortion.inverse_brown_conrady), read off the
+# device, not measured. t/q come from scripts/calibrate_handeye.py.
+# Hand-eye calibration: 7 views, 0.10 px reprojection, target stationary to 9.3 mm / 0.82 deg
+# (solved with the 480x270 k; t/q are a pose, so they hold at every resolution).
+# A sanity check that needs no target: with a correct transform the gripper's own
+# fingers sit still in the wrist image however the arm moves.
 cam4:
-  height: 270
-  width: 480
   frame: fr3_hand_tcp          # rides this link; t/q are relative to it
   distortion_model: plumb_bob
   d:
@@ -168,21 +173,14 @@ cam4:
     - 0.001176120131276548
     - -0.020700763911008835
   k:
-    - 244.0913543701172
-    - 0.0
-    - 241.0927734375
-    - 0.0
-    - 243.4896240234375
-    - 136.5428466796875
-    - 0.0
-    - 0.0
-    - 1.0
+    848x480: [433.940185546875, 0.0, 425.94268798828125, 0.0, 432.8704528808594, 242.7428436279297, 0.0, 0.0, 1.0]
+    480x270: [244.0913543701172, 0.0, 241.0927734375, 0.0, 243.4896240234375, 136.5428466796875, 0.0, 0.0, 1.0]
   t:
-    - -0.05438424411718995
-    - -0.034771024781541475
-    - -0.025901973976984946
+    - -0.052912228798889904
+    - -0.04701356366626102
+    - -0.016776138332388335
   q:
-    - -0.16174818276103473
-    - 0.07222872966546989
-    - -0.39434460594516496
-    - 0.9017277126418861
+    - -0.17990340485952497
+    - 0.06745230966381692
+    - -0.3890942218183693
+    - 0.9009387534058706

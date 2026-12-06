@@ -1,0 +1,52 @@
+# Saved by record/tune_cameras.py on 2026-11-18 02:19,
+# starting from config/data_collection.yaml. Only exposure / gain (RGB and ir_*) and
+# emitter were set here; the source file's comments are not carried over.
+#
+#   python -m record.pedal_record --config /home/mingxi/mingxi_ws/crisp/crisp_py_new/config/data_collection_2.yaml --out ...
+
+cameras:
+  cam1:
+    serial: '234322306820'
+    calibration: cam1
+    width: 848
+    height: 480
+    fps: 15
+    depth: false
+    ir: true
+    auto_exposure: false
+    exposure_us: 6000
+    gain: 95
+    ir_auto_exposure: false
+    ir_exposure_us: 6000
+    ir_gain: 52
+    emitter: false
+  cam2:
+    serial: '239222303414'
+    calibration: cam2
+    width: 848
+    height: 480
+    fps: 15
+    depth: false
+    ir: true
+    auto_exposure: false
+    exposure_us: 6000
+    gain: 94
+    ir_auto_exposure: false
+    ir_exposure_us: 6000
+    ir_gain: 52
+    emitter: false
+  agentview:
+    serial: '239222303046'
+    calibration: cam3
+    width: 848
+    height: 480
+    fps: 15
+    depth: false
+    ir: true
+    auto_exposure: false
+    exposure_us: 6000
+    gain: 95
+    ir_auto_exposure: false
+    ir_exposure_us: 6000
+    ir_gain: 52
+    emitter: false

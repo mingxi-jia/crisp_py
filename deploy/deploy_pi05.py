@@ -27,7 +27,7 @@ Prerequisites
 2. Robot server, in JOINT control space -- π0.5-DROID emits joint-space
    actions, so the Cartesian controller would ignore them:
 
-       ./scripts/start_all.sh --ctrl-space joint
+       ./scripts/start_all.sh --controller joint
 
 3. This script:
 
@@ -121,15 +121,13 @@ def build_overlays(args, state, frame_sizes=None):
         print(f"  overlay: {role} {camera} via the "
               f"{overlay.calibration_key!r} calibration ({where})")
 
-        if frame_sizes.get(role):
-            drift = overlay.calibration.aspect_mismatch(frame_sizes[role])
-            if drift > 0.002:
-                cw, ch = overlay.calibration.calib_size
-                w, h = frame_sizes[role]
-                print(f"           NOTE: calibrated at {cw}x{ch} but streaming "
-                      f"{w}x{h}, a {drift*100:.1f}% aspect difference. "
-                      f"Intrinsics are scaled, so expect the drawn point to "
-                      f"sit a few pixels off near the frame edges.")
+        if frame_sizes.get(role) and not overlay.calibration.has_size(frame_sizes[role]):
+            w, h = frame_sizes[role]
+            have = ", ".join(f"{cw}x{ch}" for cw, ch in overlay.calibration.sizes)
+            print(f"  overlay: {role} camera {camera!r} not drawn — it streams "
+                  f"{w}x{h} and {key!r} has intrinsics only for {have}. "
+                  f"Add a k entry for {w}x{h} to config/camera_info.yaml.")
+            continue
         overlays.append(overlay)
 
     if overlays:
@@ -357,7 +355,7 @@ def main():
             f"actions that the cartesian controller ignores.\n"
             f"Restart it in joint space:\n"
             f"    ./scripts/start_all.sh --stop\n"
-            f"    ./scripts/start_all.sh --ctrl-space joint")
+            f"    ./scripts/start_all.sh --controller joint")
 
     state = robot.get_state()
     if state.joint_values is None or len(state.joint_values) < 7:

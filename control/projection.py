@@ -192,14 +192,55 @@ def fk_residual(chain: Chain, q, ee_position, ee_quat_xyzw=None) -> tuple[float,
 # ---------------------------------------------------------------------------
 # Camera
 # ---------------------------------------------------------------------------
+def size_key(size) -> str:
+    """(width, height) -> the "WxH" key config/camera_info.yaml uses."""
+    w, h = size
+    return f"{int(w)}x{int(h)}"
+
+
+def parse_intrinsics(cfg: dict, name: str = "camera") -> dict:
+    """A camera_info.yaml entry's intrinsics -> {(width, height): 3x3 K}.
+
+    The current format stores one K per image size:
+        k: {848x480: [9 floats], 480x270: [9 floats]}
+    The older one (recorded episodes' meta/camera_info.yaml, the egoNPC prep
+    calibrations) stores a single K with the size beside it:
+        k: [9 floats], width: W, height: H
+    Both load. K is never scaled from one size to another -- see the header
+    of config/camera_info.yaml for why that is not exact on these cameras.
+    """
+    k = cfg.get("k")
+    if k is None:
+        return {}
+    if isinstance(k, dict):
+        out = {}
+        for key, values in k.items():
+            try:
+                w, h = (int(v) for v in str(key).lower().split("x"))
+            except ValueError:
+                raise ValueError(f"{name}: intrinsics key {key!r} is not 'WIDTHxHEIGHT'") from None
+            out[(w, h)] = _k_matrix(values, f"{name} k[{key}]")
+        return out
+    if "width" not in cfg or "height" not in cfg:
+        raise ValueError(f"{name}: a single k needs width/height beside it, or give k as "
+                         f"{{WIDTHxHEIGHT: [9 floats]}}")
+    return {(int(cfg["width"]), int(cfg["height"])): _k_matrix(k, f"{name} k")}
+
+
+def _k_matrix(values, what: str) -> np.ndarray:
+    arr = np.asarray(values, dtype=np.float64).ravel()
+    if arr.size != 9:
+        raise ValueError(f"{what}: expected 9 numbers (a row-major 3x3), got {arr.size}")
+    return arr.reshape(3, 3)
+
+
 @dataclasses.dataclass
 class CameraCalibration:
     """Intrinsics + extrinsics for one camera.
 
-    `k` and the image size are whatever the calibration was done at; `scaled_k`
-    adapts them to the resolution the camera is actually streaming now, which
-    is not the same (config/cameras.yaml runs the agentview at 848x480, the
-    calibration file records 480x270).
+    `k_by_size` holds one K per image size the camera is used at, as the
+    device reports it; `k_at` looks one up by the exact size of the frame in
+    hand. A size with no entry is an error, not a rescale.
 
     `parent` is which link the extrinsic is relative to. A camera bolted to the
     room is calibrated against `base` and its pose is constant. A camera bolted
@@ -210,12 +251,30 @@ class CameraCalibration:
     """
 
     name: str
-    k: np.ndarray                  # 3x3, at (calib_width, calib_height)
+    k_by_size: dict                # {(width, height): 3x3 K}
     dist: np.ndarray               # plumb_bob [k1, k2, p1, p2, k3]
     rot_base_cam: np.ndarray       # 3x3, p_parent = R @ p_cam + t
     pos_base_cam: np.ndarray       # 3,
-    calib_size: tuple[int, int]    # (width, height)
     parent: str = BASE_LINK        # link the extrinsic is relative to
+
+    @property
+    def sizes(self) -> list:
+        """The (width, height) sizes this camera has intrinsics for."""
+        return sorted(self.k_by_size)
+
+    def has_size(self, frame_size) -> bool:
+        return tuple(int(v) for v in frame_size) in self.k_by_size
+
+    def k_at(self, frame_size) -> np.ndarray:
+        """K for a frame of `frame_size` = (width, height), exactly as stored."""
+        key = tuple(int(v) for v in frame_size)
+        if key not in self.k_by_size:
+            have = ", ".join(size_key(s) for s in self.sizes) or "none"
+            raise ValueError(
+                f"camera {self.name!r} has no intrinsics for {size_key(key)} "
+                f"(have: {have}). Add a k entry for that size to "
+                f"config/camera_info.yaml; K is not rescaled between sizes.")
+        return self.k_by_size[key].copy()
 
     @property
     def moving(self) -> bool:
@@ -258,34 +317,16 @@ class CameraCalibration:
             return None
         return cls(
             name=camera,
-            k=np.asarray(cfg["k"], dtype=np.float64).reshape(3, 3),
+            k_by_size=parse_intrinsics(cfg, camera),
             dist=np.asarray(cfg.get("d") or [0.0] * 5, dtype=np.float64).ravel(),
             # scipy's from_quat is [x, y, z, w], which is the order the file
             # documents in its header.
             rot_base_cam=Rotation.from_quat(np.asarray(cfg["q"], dtype=np.float64)).as_matrix(),
             pos_base_cam=np.asarray(cfg["t"], dtype=np.float64),
-            calib_size=(int(cfg["width"]), int(cfg["height"])),
             # Absent means the historical meaning of this file: a static
             # camera whose t/q are in the robot base frame.
             parent=str(cfg.get("frame") or cfg.get("parent") or BASE_LINK),
         )
-
-    def scaled_k(self, frame_size) -> np.ndarray:
-        """Intrinsics for a frame of `frame_size` = (width, height)."""
-        w, h = frame_size
-        cw, ch = self.calib_size
-        k = self.k.copy()
-        k[0, :] *= w / cw
-        k[1, :] *= h / ch
-        return k
-
-    def aspect_mismatch(self, frame_size) -> float:
-        """Relative aspect-ratio difference between the live frame and the
-        calibration. Scaling intrinsics is only exact when this is 0; a few
-        percent shifts the projection by a few pixels near the edges."""
-        w, h = frame_size
-        cw, ch = self.calib_size
-        return abs((w / h) / (cw / ch) - 1.0)
 
     def project(self, points_base, frame_size, chain=None, q=None):
         """(N, 3) base-frame points -> ((N, 2) raw pixels, (N,) in-front mask).
@@ -308,7 +349,7 @@ class CameraCalibration:
         xd = x * radial + 2 * p1 * x * y + p2 * (r2 + 2 * x * x)
         yd = y * radial + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y
 
-        k = self.scaled_k(frame_size)
+        k = self.k_at(frame_size)
         u = k[0, 0] * xd + k[0, 1] * yd + k[0, 2]
         v = k[1, 1] * yd + k[1, 2]
         return np.stack([u, v], axis=1), in_front

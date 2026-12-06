@@ -57,6 +57,16 @@
   .cam .nofit { position: absolute; right: 8px; bottom: 8px; font: 10px var(--mono);
                 color: var(--warn); background: rgba(0,0,0,.6); padding: 2px 6px;
                 border-radius: 4px; display: none; }
+  .cams.drawing canvas { pointer-events: auto; cursor: crosshair; touch-action: none; }
+  .drawbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+             padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  .drawbar button { padding: 4px 10px; font-size: 12px; }
+  .drawbar button.on { background: var(--accent); color: #06222e; border-color: var(--accent); }
+  .drawbar .sw { width: 20px; height: 20px; padding: 0; border-radius: 50%;
+                 border: 2px solid transparent; }
+  .drawbar .sw.on { border-color: #fff; }
+  .drawbar .sep { width: 1px; height: 18px; background: var(--line); }
+  .drawbar .hint { color: var(--muted); font-size: 11px; }
   label.toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 12px;
                  color: var(--muted); cursor: pointer; }
   .cam .tag {
@@ -122,6 +132,17 @@
 <main>
   <section class="card">
     <h2>Cameras</h2>
+    <div class="drawbar">
+      <button id="draw-on" title="draw on the camera pictures (D)">Draw</button>
+      <span id="draw-tools" style="display:contents"></span>
+      <span class="sep"></span>
+      <span id="draw-colours" style="display:contents"></span>
+      <span class="sep"></span>
+      <button id="draw-undo" title="remove the last mark (Ctrl+Z)">Undo</button>
+      <button id="draw-clear" title="remove every mark on every camera">Clear all</button>
+      <label class="toggle"><input type="checkbox" id="marks-show" checked> show marks</label>
+      <span class="hint" id="draw-hint"></span>
+    </div>
     <div class="cams" id="cams"></div>
   </section>
 
@@ -188,6 +209,7 @@ function buildFeeds(names, inhand) {
              nofit: wrap.querySelector(".nofit"),
              age: wrap.querySelector(".age"), busy: false };
   });
+  feeds.forEach(wireDrawing);
   // One camera looks silly in a 2-up grid.
   $("cams").style.gridTemplateColumns =
     names.length <= 1 ? "1fr" : "repeat(2, 1fr)";
@@ -240,6 +262,7 @@ function drawOverlay(f) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, bw, bh);
   f.nofit.style.display = "none";
+  drawMarks(f, ctx);
 
   const d = overlay && overlay.cameras && overlay.cameras[f.id];
   if (!$("ovl").checked || !d || d.error || !d.front) return;
@@ -282,6 +305,199 @@ async function pollOverlay() {
 
 $("ovl").addEventListener("change", () => { pollOverlay(); feeds.forEach(drawOverlay); });
 addEventListener("resize", () => feeds.forEach(drawOverlay));
+
+// ---- marks ---------------------------------------------------------------
+// Lines and shapes drawn on the camera pictures, e.g. where an object may be
+// placed. Kept by the server (config/panel_marks.json), so they survive a
+// reload and the deploy / record scripts can copy them next to their data.
+// Coordinates are fractions of the picture, not of the letterboxed box.
+const TOOLS = [["line", "Line"], ["rect", "Box"], ["circle", "Circle"],
+               ["point", "Point"], ["free", "Free"]];
+const MARK_COLOURS = ["#ffd54f", "#ff5252", "#69f0ae", "#40c4ff", "#ffffff"];
+let marks = {};                 // camera -> [shape]
+let marksStamp = null;          // the server's `updated` for what we hold
+let history = [];               // cameras in the order marks were added, for undo
+let drawing = false, tool = "line", colour = MARK_COLOURS[0];
+let draft = null;               // {f, shape} while the pointer is down
+
+function shapePath(ctx, sh, at) {
+  ctx.beginPath();
+  if (sh.type === "free") {
+    sh.pts.forEach((p, i) => { const [x, y] = at(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    return;
+  }
+  const [ax, ay] = at(sh.a);
+  if (sh.type === "point") {
+    ctx.moveTo(ax - 8, ay); ctx.lineTo(ax + 8, ay);
+    ctx.moveTo(ax, ay - 8); ctx.lineTo(ax, ay + 8);
+    ctx.moveTo(ax + 5, ay); ctx.arc(ax, ay, 5, 0, 2 * Math.PI);
+    return;
+  }
+  const [bx, by] = at(sh.b);
+  if (sh.type === "line") { ctx.moveTo(ax, ay); ctx.lineTo(bx, by); }
+  else if (sh.type === "rect") ctx.rect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+  else if (sh.type === "circle") ctx.arc(ax, ay, Math.hypot(bx - ax, by - ay), 0, 2 * Math.PI);
+}
+
+function drawMarks(f, ctx) {
+  if (!$("marks-show").checked) return;
+  const r = imageRect(f);
+  const at = ([u, v]) => [r.x + u * r.w, r.y + v * r.h];
+  const list = (marks[f.id] || []).concat(draft && draft.f === f ? [draft.shape] : []);
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const sh of list) {
+    for (const [c, w] of [["rgba(0,0,0,.65)", 4.5], [sh.color, 2]]) {
+      ctx.strokeStyle = c; ctx.lineWidth = w;
+      shapePath(ctx, sh, at); ctx.stroke();
+    }
+  }
+}
+
+function pointerUV(f, e) {
+  const box = f.canvas.getBoundingClientRect(), r = imageRect(f);
+  const clamp = v => Math.max(0, Math.min(1, v));
+  return [clamp((e.clientX - box.left - r.x) / r.w), clamp((e.clientY - box.top - r.y) / r.h)];
+}
+
+async function pushMarks() {
+  try {
+    const r = await post("/marks", { marks });
+    marksStamp = r.updated;
+  } catch (e) {
+    log("marks not saved: " + e.message + " (restart the robot server to get /marks)", "err");
+  }
+}
+
+async function pollMarks() {
+  if (draft) return;
+  try {
+    const r = await (await fetch("/marks")).json();
+    if (r.ok && r.updated !== marksStamp) {
+      marks = r.marks || {}; marksStamp = r.updated; history = [];
+      feeds.forEach(drawOverlay);
+    }
+  } catch (e) { /* server down or too old; pushMarks reports it */ }
+}
+
+// Nearest mark to a click, in screen pixels, by sampling its outline.
+function nearestMark(f, e) {
+  const box = f.canvas.getBoundingClientRect(), r = imageRect(f);
+  const px = e.clientX - box.left, py = e.clientY - box.top;
+  const at = ([u, v]) => [r.x + u * r.w, r.y + v * r.h];
+  const seg = (a, b) => Array.from({ length: 25 }, (_, i) =>
+    [a[0] + (b[0] - a[0]) * i / 24, a[1] + (b[1] - a[1]) * i / 24]);
+  let best = -1, bestD = 14;
+  (marks[f.id] || []).forEach((sh, i) => {
+    let pts;
+    if (sh.type === "free") pts = sh.pts.map(at);
+    else if (sh.type === "point") pts = [at(sh.a)];
+    else {
+      const a = at(sh.a), b = at(sh.b);
+      if (sh.type === "line") pts = seg(a, b);
+      else if (sh.type === "rect") pts = [...seg(a, [b[0], a[1]]), ...seg([b[0], a[1]], b),
+                                         ...seg(b, [a[0], b[1]]), ...seg([a[0], b[1]], a)];
+      else { const rad = Math.hypot(b[0] - a[0], b[1] - a[1]);
+             pts = Array.from({ length: 48 }, (_, k) =>
+               [a[0] + rad * Math.cos(k * Math.PI / 24), a[1] + rad * Math.sin(k * Math.PI / 24)]); }
+    }
+    const d = Math.min(...pts.map(([x, y]) => Math.hypot(x - px, y - py)));
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
+
+function wireDrawing(f) {
+  const cv = f.canvas;
+  cv.addEventListener("contextmenu", e => {          // right-click removes the nearest mark
+    e.preventDefault();
+    const i = nearestMark(f, e);
+    if (i < 0) return;
+    marks[f.id].splice(i, 1);
+    history = [];
+    drawOverlay(f); pushMarks();
+  });
+  cv.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    const p = pointerUV(f, e);
+    if (tool === "point") {
+      (marks[f.id] = marks[f.id] || []).push({ type: "point", color: colour, a: p });
+      history.push(f.id); drawOverlay(f); pushMarks();
+      return;
+    }
+    cv.setPointerCapture(e.pointerId);
+    draft = { f, shape: tool === "free" ? { type: "free", color: colour, pts: [p] }
+                                         : { type: tool, color: colour, a: p, b: p } };
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!draft || draft.f !== f) return;
+    const p = pointerUV(f, e);
+    if (draft.shape.type === "free") draft.shape.pts.push(p); else draft.shape.b = p;
+    drawOverlay(f);
+  });
+  const end = e => {
+    if (!draft || draft.f !== f) return;
+    const sh = draft.shape; draft = null;
+    const r = imageRect(f);
+    const size = sh.type === "free" ? sh.pts.length
+      : Math.hypot((sh.b[0] - sh.a[0]) * r.w, (sh.b[1] - sh.a[1]) * r.h);
+    if (e.type === "pointerup" && size >= 3) {       // a stray click draws nothing
+      (marks[f.id] = marks[f.id] || []).push(sh);
+      history.push(f.id); pushMarks();
+    }
+    drawOverlay(f);
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+}
+
+function setDrawing(on) {
+  drawing = on;
+  $("cams").classList.toggle("drawing", on);
+  $("draw-on").classList.toggle("on", on);
+  $("draw-hint").textContent = on
+    ? "drag on a camera to draw · right-click a mark to remove it · saved with rollouts and recordings" : "";
+  if (on) { $("marks-show").checked = true; feeds.forEach(drawOverlay); }
+}
+function undoMark() {
+  const cam = history.pop();
+  if (!cam || !(marks[cam] || []).length) return;
+  marks[cam].pop();
+  feeds.forEach(drawOverlay); pushMarks();
+}
+
+TOOLS.forEach(([id, label]) => {
+  const b = document.createElement("button");
+  b.textContent = label; b.dataset.tool = id; b.classList.toggle("on", id === tool);
+  b.addEventListener("click", () => {
+    tool = id; setDrawing(true);
+    document.querySelectorAll("#draw-tools button").forEach(x => x.classList.toggle("on", x === b));
+  });
+  $("draw-tools").appendChild(b);
+});
+MARK_COLOURS.forEach(c => {
+  const b = document.createElement("button");
+  b.className = "sw" + (c === colour ? " on" : ""); b.style.background = c; b.title = c;
+  b.addEventListener("click", () => {
+    colour = c;
+    document.querySelectorAll("#draw-colours button").forEach(x => x.classList.toggle("on", x === b));
+  });
+  $("draw-colours").appendChild(b);
+});
+$("draw-on").addEventListener("click", () => setDrawing(!drawing));
+$("draw-undo").addEventListener("click", undoMark);
+$("draw-clear").addEventListener("click", () => {
+  if (!Object.values(marks).some(l => l.length)) return;
+  if (!confirm("Remove every mark on every camera?")) return;
+  marks = {}; history = [];
+  feeds.forEach(drawOverlay); pushMarks();
+});
+$("marks-show").addEventListener("change", () => feeds.forEach(drawOverlay));
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "d" || e.key === "D") setDrawing(!drawing);
+  else if (e.key === "Escape") { draft = null; setDrawing(false); feeds.forEach(drawOverlay); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); undoMark(); }
+});
 
 let camTimer = null;
 function setFps(fps) {
@@ -564,6 +780,8 @@ setInterval(pollState, 200);
 setInterval(pollOverlay, 200);
 setInterval(pollTakeover, 1000);
 setInterval(pollCameraStatus, 3000);
+pollMarks();
+setInterval(pollMarks, 2000);
 log("panel loaded");
 </script>
 </body>

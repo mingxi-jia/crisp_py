@@ -7,7 +7,7 @@ Start the server first:
     python -m control.robot_server --camera-config config/camera_info.yaml --port 7000
 
 Or, for joint-space control:
-    python -m control.robot_server --camera-config config/camera_info.yaml --port 7000 --ctrl-space joint
+    python -m control.robot_server --camera-config config/camera_info.yaml --port 7000 --controller joint
 
 Then, from the repository root:
     python -m deploy.deploy_spacemouse
@@ -195,7 +195,7 @@ def run_accuracy_test(robot, args):
     if (robot.ctrl_space or "cartesian") != "cartesian":
         raise SystemExit(
             f"--test measures Cartesian tracking, but the server is in "
-            f"'{robot.ctrl_space}' space. Restart it with --ctrl-space cartesian.")
+            f"'{robot.ctrl_space}' space. Restart it with --controller teleop.")
 
     start = robot.get_state().fingertip_pose
     start_pos = np.asarray(start.position, float).copy()
@@ -316,7 +316,7 @@ def run_traj_test(robot, args):
     if (robot.ctrl_space or "cartesian") != "cartesian":
         raise SystemExit(
             f"--test-traj measures Cartesian tracking, but the server is in "
-            f"'{robot.ctrl_space}' space. Restart with --ctrl-space cartesian.")
+            f"'{robot.ctrl_space}' space. Restart with --controller teleop.")
 
     start = robot.get_state().fingertip_pose
     center = np.asarray(start.position, float).copy()

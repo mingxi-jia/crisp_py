@@ -441,10 +441,15 @@ class RecordingSession:
         return result
 
 
-def parse_args(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def build_parser(description=__doc__, out_flags=("--output-dir",),
+                 out_required=False) -> argparse.ArgumentParser:
+    """The recorder's options; record/robot_recorder.py adds its own on top
+    and names the output folder --out, as record/pedal_record.py does."""
+    p = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--url", default="http://localhost:7000")
-    p.add_argument("--output-dir", default="recordings")
+    p.add_argument(*out_flags, dest="output_dir", required=out_required,
+                   **({} if out_required else {"default": "recordings"}),
+                   help="where episodes go")
     p.add_argument("--rate", type=float, default=50.0, help="teleop control rate [Hz]")
     p.add_argument("--record-fps", type=float, default=15.0)
     p.add_argument("--queue-size", type=int, default=60)
@@ -469,7 +474,11 @@ def parse_args(argv=None):
                    help="do not snap the target onto the arm on release")
     p.add_argument("--max-step-rad", type=float, default=0.05)
     p.add_argument("--damping", type=float, default=0.05)
-    return p.parse_args(argv)
+    return p
+
+
+def parse_args(argv=None):
+    return build_parser().parse_args(argv)
 
 
 def main():

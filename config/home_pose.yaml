@@ -17,6 +17,11 @@ home_config:
 
 # Seconds allowed for the homing trajectory.
 time_to_home: 5.0
+home_cartesian:
+  fingertip_xyz: [0.5297, -0.0159, 0.253]
+  fingertip_quat_xyzw: [1.0, -0.0061, 0.0043, 0.0051]
+  ee_xyz: [0.5288, -0.0149, 0.3591]
+  note: "robot base frame, metres; forward kinematics of home_config (fingertip is what control.control_basics --goto takes)"
 
 # Alternate poses, selected by deploy/example.py --home-pos.
 poses:

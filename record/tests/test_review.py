@@ -12,7 +12,7 @@ from pathlib import Path
 
 from record.recorder import EpisodeWriter, RecorderConfig
 from record.review import create_app
-from record.test_recorder import sample
+from record.tests.test_recorder import sample
 
 
 def check(name, cond, detail=""):

@@ -1,0 +1,8 @@
+{
+  "_comment": "pi0.5 deploy on pod_insertion. ./scripts/start_all.sh --config pod_insertion_deploy",
+  "controller": "policy",
+  "task": "pod_insertion",
+  "home": true,
+  "ff-force-z": -2,
+  "integral": true
+}

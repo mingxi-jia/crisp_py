@@ -1,0 +1,16 @@
+# Photo camera parameters, per camera. Written by scripts/take_photo.py and
+# read only by it; the robot stack's settings are in config/cameras.yaml.
+# Values are in the camera's own units, see the labels in the tool.
+agentview:
+  enable_auto_exposure: 0
+  enable_auto_white_balance: 1
+  backlight_compensation: 0
+  exposure: 103
+  gain: 72
+  brightness: 10
+  contrast: 49
+  gamma: 247
+  saturation: 69
+  sharpness: 50
+  hue: 0
+  power_line_frequency: 3

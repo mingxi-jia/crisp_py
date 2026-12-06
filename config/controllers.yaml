@@ -1,0 +1,60 @@
+# Controllers the robot server can be started with:
+#
+#     ./scripts/start_all.sh --controller policy
+#     python -m control.robot_server --controller policy
+#
+# Each entry names the control space and the parameter file loaded onto the
+# controller. `space` decides which ros2_control controller is activated and
+# which endpoints work:
+#
+#     cartesian   cartesian_impedance_controller: /servo, /goto, spacemouse
+#                 teleop, deploy_sphere, the integral term, feedforward force
+#     joint       joint_impedance_controller: /servo_joint, deploy_pi05
+#
+# `file` is relative to this directory. To add a controller, copy one of the
+# files in control/, edit it, and add an entry here. Listing:
+#
+#     python -m control.controllers
+
+default: teleop
+
+controllers:
+  teleop:
+    space: cartesian
+    file: control/teleop_cartesian_impedance.yaml
+  policy:
+    space: cartesian
+    file: control/policy_cartesian_impedance.yaml
+  # Caps the force against an obstruction (20 N instead of 100 N), so a slow
+  # collision stops the arm instead of faulting it. Costs tracking accuracy.
+  compliant:
+    space: cartesian
+    file: control/compliant_cartesian_impedance.yaml
+  damped:
+    space: cartesian
+    file: control/damped_cartesian_impedance.yaml
+  # Free-drive with FCI on: zero stiffness, damping only. The arm goes where
+  # it is pushed and stays there; /servo targets have no effect. Do not use
+  # --ff-force-z with it (an unopposed wrench drifts the arm). Simulate with
+  # scripts/sim_impedance.py config/control/fci_programming.yaml
+  fci_programming:
+    space: cartesian
+    file: control/fci_programming.yaml
+  # The policy gains with the restoring force capped at 20 N / 8 Nm, so a
+  # person can push the arm off the policy path while it runs (CR-DAgger
+  # style corrections). See the header of the parameter file.
+  correction:
+    space: cartesian
+    file: control/correction_cartesian_impedance.yaml
+  stiff1000:
+    space: cartesian
+    file: control/stiff1000_cartesian_impedance.yaml
+  stiff1500:
+    space: cartesian
+    file: control/stiff1500_cartesian_impedance.yaml
+  joint:
+    space: joint
+    file: control/joint_impedance_controller.yaml
+  joint_compliant:
+    space: joint
+    file: control/compliant_joint_impedance.yaml

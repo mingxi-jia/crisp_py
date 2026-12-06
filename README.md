@@ -1,6 +1,6 @@
 # Guide
 ```
-./scripts/start_all.sh --ctrl-space joint --home
+./scripts/start_all.sh --controller joint --home
 python -m deploy.deploy_spacemouse
 
 ```

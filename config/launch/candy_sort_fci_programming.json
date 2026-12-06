@@ -1,0 +1,6 @@
+{
+  "_comment": "candy_sort cameras with free-drive (zero stiffness). ./scripts/start_all.sh --config candy_sort_fci_programming. No ff-force-z: with zero stiffness an unopposed wrench drifts the arm.",
+  "controller": "fci_programming",
+  "task": "candy_sort",
+  "home": true
+}

@@ -6,15 +6,33 @@
 #   ./scripts/start_all.sh --home         # ALSO move the arm to its home pose
 #                                         #   (off by default: bring-up does
 #                                         #    not move the robot)
+#   ./scripts/start_all.sh --task pod_insertion
+#                                         # home pose from config/tasks/<task>.yaml
+#                                         #   (capture: python -m control.home_pose --task <task>)
+#   ./scripts/start_all.sh --ff-force-z 3 # constant upward force [N] against
+#                                         #   unmodelled payload weight
+#   ./scripts/start_all.sh --integral     # software integral term on x, y, z:
+#                                         #   removes the steady offset from the target
 #   ./scripts/start_all.sh --no-panel     # skip opening a browser
 #   ./scripts/start_all.sh --port 7001
 #   ./scripts/start_all.sh --no-cameras   # reuse cameras started elsewhere
 #   ./scripts/start_all.sh --stop         # stop everything and exit (no hold)
 #   ./scripts/start_all.sh --keep-running # leave everything up when it exits
 #   ./scripts/start_all.sh --camera-launch control/launch_cameras.launch.py
-#   ./scripts/start_all.sh --ctrl-space joint   # required for deploy_pi05
+#   ./scripts/start_all.sh --controller policy  # which controller to run, by
+#                                         #   name in config/controllers.yaml:
+#                                         #   teleop (default), policy, joint
+#                                         #   (required for deploy_pi05), ...
+#                                         #   The control space comes with it.
 #   ./scripts/start_all.sh --camera-backend ros  # ROS camera topics instead
-#   ./scripts/start_all.sh --compliance compliant  # gives way on contact
+#   ./scripts/start_all.sh --controller compliant  # gives way on contact
+#   ./scripts/start_all.sh --config candy_sort_deploy
+#                                         # flags from config/launch/<name>.json
+#                                         #   (or a path to a .json file); keys
+#                                         #   are flag names without "--",
+#                                         #   true = bare flag, false = omit.
+#                                         #   Flags on the command line win:
+#                                         #   --config candy_sort_deploy --no-home
 #
 # Anything already running is reused rather than started twice. Ctrl+C stops
 # the whole stack -- cameras and robot server -- whether this invocation
@@ -26,14 +44,74 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
+# ------------------------------------------------------- --config preset --
+# `--config NAME` loads config/launch/NAME.json (or a path to a .json file)
+# and splices its flags in *before* the command-line ones, so anything typed
+# on the command line overrides the preset (the parser below is last-wins).
+#   {"controller": "policy", "task": "candy_sort", "home": true, "ff-force-z": -2}
+# Keys are flag names without "--"; true -> bare flag, false/null -> omitted.
+expand_launch_config() {   # $1 = name or path; prints one flag/value per line
+  local f="$1"
+  case "$f" in
+    */*|*.json) ;;
+    *) f="$REPO_ROOT/config/launch/$f.json" ;;
+  esac
+  if [ ! -f "$f" ]; then
+    echo "launch config not found: $f" >&2
+    echo "known configs: $(ls "$REPO_ROOT/config/launch" 2>/dev/null | sed -n 's/\.json$//p' | tr '\n' ' ')" >&2
+    return 2
+  fi
+  python3 - "$f" <<'PY'
+import json, sys
+path = sys.argv[1]
+try:
+    cfg = json.load(open(path))
+except ValueError as e:
+    sys.exit(f"{path}: invalid JSON: {e}")
+if not isinstance(cfg, dict):
+    sys.exit(f"{path}: top level must be an object of flag: value")
+for key, val in cfg.items():
+    if key.startswith("_"):          # "_comment" etc.
+        continue
+    flag = "--" + key.lstrip("-")
+    if flag == "--config":
+        sys.exit(f"{path}: a launch config cannot include another --config")
+    if val is True:
+        print(flag)
+    elif val is False or val is None:
+        continue
+    elif isinstance(val, (str, int, float)):
+        print(flag); print(val)
+    else:
+        sys.exit(f"{path}: '{key}' must be a string, number or boolean")
+PY
+}
+
+PRESET_ARGS=()
+CLI_ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config)
+      [ $# -ge 2 ] || { echo "--config needs a name" >&2; exit 2; }
+      LAUNCH_CONFIG="$2"
+      expanded="$(expand_launch_config "$2")" || exit 2
+      [ -z "$expanded" ] || while IFS= read -r line; do PRESET_ARGS+=("$line"); done <<<"$expanded"
+      shift 2 ;;
+    *) CLI_ARGS+=("$1"); shift ;;
+  esac
+done
+set -- "${PRESET_ARGS[@]+"${PRESET_ARGS[@]}"}" "${CLI_ARGS[@]+"${CLI_ARGS[@]}"}"
+if [ -n "${LAUNCH_CONFIG:-}" ]; then
+  echo "launch config '$LAUNCH_CONFIG': ${PRESET_ARGS[*]:-<empty>}"
+fi
+
 # ---------------------------------------------------------------- defaults --
 PORT=7000
 CAMERA_LAUNCH="control/launch_cameras.launch.py"
 CONDA_ENV="ros_env"
 CONFIG_PATH=""
-CTRL_SPACE="cartesian"
+CONTROLLER=""
 CAMERA_BACKEND="realsense"
-COMPLIANCE="normal"
 LOG_DIR="${TMPDIR:-/tmp}/crisp-startup"
 OPEN_PANEL=1
 SKIP_CAMERAS=0
@@ -42,6 +120,9 @@ STOP_ONLY=0
 KEEP_RUNNING=0
 SKIP_SERVER=0
 SERVER_ARGS=()
+DO_HOME=0
+FF_FORCE_Z=""
+TASK=""
 CAMERA_TIMEOUT=90
 SERVER_TIMEOUT=180
 
@@ -51,9 +132,16 @@ while [ $# -gt 0 ]; do
     --camera-launch)  CAMERA_LAUNCH="$2"; shift 2 ;;
     --conda-env)      CONDA_ENV="$2"; shift 2 ;;
     --config-path)    CONFIG_PATH="$2"; shift 2 ;;
-    --ctrl-space)     CTRL_SPACE="$2"; shift 2 ;;
+    --controller)     CONTROLLER="$2"; shift 2 ;;
+    --ctrl-space|--compliance)
+      echo "$1 was removed: use --controller NAME (teleop, policy, joint, compliant, ...)." >&2
+      echo "The control space now comes from the controller; see config/controllers.yaml" >&2
+      exit 2 ;;
     --camera-backend) CAMERA_BACKEND="$2"; shift 2 ;;
-    --compliance)     COMPLIANCE="$2"; shift 2 ;;
+    --cameras-config)
+      echo "--cameras-config was removed: the rig has one camera setup, config/cameras.yaml." >&2
+      exit 2 ;;
+    --task)           TASK="$2"; shift 2 ;;
     --log-dir)        LOG_DIR="$2"; shift 2 ;;
     --no-panel)       OPEN_PANEL=0; shift ;;
     --no-cameras)     SKIP_CAMERAS=1; shift ;;
@@ -61,16 +149,40 @@ while [ $# -gt 0 ]; do
     --stop)           STOP_ONLY=1; shift ;;
     --keep-running)   KEEP_RUNNING=1; shift ;;
     --no-server)      SKIP_SERVER=1; shift ;;
-    --home)           SERVER_ARGS+=("--home"); shift ;;
-    --no-home)        shift ;;   # now the default; accepted so old invocations still work
+    --home)           DO_HOME=1; shift ;;
+    --no-home)        DO_HOME=0; shift ;;   # the default; also overrides a --config preset
     --ft-sensor-on)   SERVER_ARGS+=("--ft-sensor-on"); shift ;;
-    -h|--help)        sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    --ff-force-z)     FF_FORCE_Z="$2"; shift 2 ;;   # last one wins (preset < CLI)
+    --integral)       SERVER_ARGS+=("--integral"); shift ;;
+    -h|--help)        sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+[ "$DO_HOME" -eq 1 ] && SERVER_ARGS+=("--home")
+[ -n "$FF_FORCE_Z" ] && SERVER_ARGS+=("--ff-force-z" "$FF_FORCE_Z")
+if [ -n "$CONTROLLER" ]; then
+  # Catch a mistyped name now, not after the cameras have started.
+  if ! grep -qE "^  ${CONTROLLER}:[[:space:]]*$" "$REPO_ROOT/config/controllers.yaml"; then
+    echo "unknown controller '$CONTROLLER'; config/controllers.yaml lists:" >&2
+    grep -oE "^  [A-Za-z0-9_-]+:[[:space:]]*$" "$REPO_ROOT/config/controllers.yaml" | tr -d ' :' | sed 's/^/  /' >&2
+    exit 2
+  fi
+  SERVER_ARGS+=("--controller" "$CONTROLLER")
+fi
 
 CONFIG_PATH="${CONFIG_PATH:-$REPO_ROOT/config}"
 [ -d "$CONFIG_PATH" ] || { echo "config dir not found: $CONFIG_PATH" >&2; exit 2; }
+if [ -n "$TASK" ]; then
+  # Checked here so a typo fails in a second, not after the cameras are up.
+  TASK_FILE="$REPO_ROOT/config/tasks/$TASK.yaml"
+  if [ ! -f "$TASK_FILE" ]; then
+    echo "no config for task '$TASK': $TASK_FILE not found" >&2
+    echo "known tasks: $(ls "$REPO_ROOT/config/tasks" 2>/dev/null | sed -n 's/\.yaml$//p' | tr '\n' ' ')" >&2
+    echo "capture one with: python -m control.home_pose --task $TASK" >&2
+    exit 2
+  fi
+  SERVER_ARGS+=("--task" "$TASK")
+fi
 
 # Everything below is derived from $CAMERA_LAUNCH so any launch file works.
 CAMERA_LAUNCH_NAME="$(basename "$CAMERA_LAUNCH" .launch.py)"
@@ -440,12 +552,33 @@ if [ "$SKIP_SERVER" -eq 1 ]; then
   warn "skipped (--no-server)"
 elif server_up; then
   ok "already answering on port $PORT — reusing"
+  if [ -n "$CONTROLLER" ]; then
+    # A reused server keeps the controller it was started with.
+    running_ctrl="$(curl -sf --max-time 2 "http://localhost:${PORT}/health" 2>/dev/null \
+      | python -c 'import json,sys; print(json.load(sys.stdin).get("controller") or "")' 2>/dev/null || true)"
+    if [ "$running_ctrl" != "$CONTROLLER" ]; then
+      warn "--controller $CONTROLLER NOT applied: the running server uses '${running_ctrl:-unknown}'."
+      warn "run ./scripts/start_all.sh --stop, then start again with --controller $CONTROLLER"
+    fi
+  fi
+  if [ -n "$TASK" ]; then
+    # A reused server keeps the home pose it was started with.
+    running_task="$(curl -sf --max-time 2 "http://localhost:${PORT}/health" 2>/dev/null \
+      | python -c 'import json,sys; print(json.load(sys.stdin).get("task") or "")' 2>/dev/null || true)"
+    if [ "$running_task" != "$TASK" ]; then
+      warn "--task $TASK NOT applied: the running server uses '${running_task:-the default home pose}'."
+      warn "run ./scripts/start_all.sh --stop, then start again with --task $TASK"
+    fi
+  fi
 else
   # Hand the server the cameras this launch file actually brings up; without
   # it the server auto-discovers, which on a shared ROS domain can also find
   # other machines' cameras.
   server_cameras="$(printf '%s' "$CAMERA_NAMES" | tr ' ' ',')"
-  info "python -m control.robot_server --camera-backend $CAMERA_BACKEND --ctrl-space $CTRL_SPACE --port $PORT ${SERVER_ARGS[*]:-}"
+  info "python -m control.robot_server --camera-backend $CAMERA_BACKEND --port $PORT ${SERVER_ARGS[*]:-}"
+  if [ -n "$TASK" ]; then
+    info "task '$TASK': home pose from config/tasks/$TASK.yaml"
+  fi
   if [[ " ${SERVER_ARGS[*]:-} " == *" --home "* ]]; then
     warn "--home given: THE ARM WILL MOVE to its home pose on startup"
   else
@@ -454,8 +587,6 @@ else
   info "log: $SRV_LOG"
   setsid python -m control.robot_server \
       --camera-backend "$CAMERA_BACKEND" \
-      --compliance "$COMPLIANCE" \
-      --ctrl-space "$CTRL_SPACE" \
       --port "$PORT" \
       "${SERVER_ARGS[@]+"${SERVER_ARGS[@]}"}" >"$SRV_LOG" 2>&1 &
   srv_pid=$!

@@ -19,8 +19,8 @@
 # USE WITH CARE, IT IS A LIVE STIFFNESS CHANGE. Bring it up with the e-stop in
 # reach. If a joint buzzes or hunts, halve that joint's value.
 #
-# Not wired in: add ("joint", "stiff") to RobotServer.IMPEDANCE_CONFIGS to
-# select it with --compliance stiff.
+# Not wired in: add a `joint_stiff` entry to config/controllers.yaml to
+# select it with --controller joint_stiff.
 
 nullspace.damping: 0.4
 nullspace.max_tau: 5.0

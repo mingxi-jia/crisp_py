@@ -46,9 +46,9 @@ stop_commands: false
 # imply, so the controller may not be realising them. If doubling k does not
 # move the measured tau, that is the finding -- the problem is below this
 # file, in crisp_controllers or franka_ros2, and no value here will fix it.
-task.k_pos_x: 700.0
-task.k_pos_y: 700.0
-task.k_pos_z: 700.0
+task.k_pos_x: 850.0
+task.k_pos_y: 550.0
+task.k_pos_z: 500.0
 # Rotation stiffness 60 -> 120, by the same recipe and the same evidence as
 # the translation change above. Measured with --test-traj --traj-rot-deg 15
 # once translation was already at k=1000:

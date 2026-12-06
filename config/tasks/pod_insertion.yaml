@@ -1,0 +1,28 @@
+# Task config: pod_insertion
+#
+# home_config is this task's home joint pose in radians, joints 1-7.
+# Select it at bring-up:  ./scripts/start_all.sh --task pod_insertion
+# Recapture it:           python -m control.home_pose --task pod_insertion
+home_config:
+- 0.1042827002306555
+- -0.3220232310872424
+- 0.05612013566151342
+- -2.3518958108876675
+- -0.010020044168214802
+- 2.050251101612627
+- 0.1805893634385865
+time_to_home: 5.0
+home_cartesian:
+  fingertip_xyz: [0.4484, 0.0673, 0.2479]
+  fingertip_quat_xyzw: [0.9998, -0.0092, 0.012, 0.0115]
+  ee_xyz: [0.4459, 0.0697, 0.3539]
+  note: "robot base frame, metres; forward kinematics of home_config (fingertip is what control.control_basics --goto takes)"
+captured_at: '2026-11-18'
+captured_from: /joint_states
+# integral:
+#   axes: z
+#   gain: 2.0
+#   max_force: 10.5
+#   settle_s: 0.13
+#   max_speed: 0.005
+#   max_error: 0.02

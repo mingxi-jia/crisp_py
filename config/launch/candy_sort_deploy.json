@@ -1,0 +1,7 @@
+{
+  "_comment": "pi0.5 deploy on candy_sort. ./scripts/start_all.sh --config candy_sort_deploy",
+  "controller": "policy",
+  "task": "candy_sort",
+  "home": true,
+  "ff-force-z": 0
+}

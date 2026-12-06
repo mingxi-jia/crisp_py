@@ -17,6 +17,13 @@ REQUIRED = [
     "camera_names", "rgb", "depth", "is_stale", "status",
     "ready_cameras", "stale_cameras",
     "wait_for_any", "wait_for_all", "clear_cache", "destroy_node",
+    # /stereo: IR pair for stereo depth. Real on the direct backend
+    # (`ir: true`), None / [] on CameraHub.
+    "stereo", "stereo_cameras",
+    # /frames and /cameras/info, for record/robot_recorder.py: framesets with
+    # device frame numbers and the factory calibration. Real on the direct
+    # backend, None / {} on CameraHub.
+    "frameset", "frame_no", "info",
 ]
 
 CONSUMERS = ["control/robot_server.py", "control/observer.py"]

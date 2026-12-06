@@ -134,6 +134,10 @@ class PedalListenerGUI:
 
                     if event_type == "HID_DATA":
                         self._handle_hid_data(data)
+                    elif event_type == "QUIT":
+                        # From request_stop(): tear down here, on the Tk thread.
+                        self.stop()
+                        return
                     elif event_type == "ERROR":
                         print(f"Error reported from HID thread: {data}", file=sys.stderr)
                         # Optionally display error in GUI or trigger stop
@@ -354,8 +358,19 @@ class PedalListenerGUI:
             print(f"\nAn unexpected error occurred during startup: {e}", file=sys.stderr)
             self.stop() # Cleanup
 
+    def request_stop(self):
+        """Thread-safe stop: ask the Tk thread to call stop() itself.
+
+        stop() destroys the Tk window, and calling that from any thread other
+        than the one running mainloop deadlocks inside Tcl.
+        """
+        self.event_queue.put(("QUIT", None))
+
     def stop(self):
-        """Stops the listener, closes the HID device, and destroys the GUI window."""
+        """Stops the listener, closes the HID device, and destroys the GUI window.
+
+        Call from the thread that called start(); other threads use request_stop().
+        """
         if not self.is_running.is_set() and not self.root and not self.h:
              # Avoid redundant closing messages if already stopped cleanly
              # print("Listener already stopped or not started.")

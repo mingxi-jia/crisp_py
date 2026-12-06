@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sphere obs preview</title>
+<style>
+  :root { --bg:#15171c; --panel:#1f222a; --fg:#e6e6e6; --dim:#9aa0aa; --go:#2fbf71; --stop:#e05252; --wait:#e0a030; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+  header { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; gap:12px; align-items:center;
+           padding:10px 16px; background:#101217; border-bottom:1px solid #2a2e38; }
+  #status { font-weight:600; padding:4px 10px; border-radius:6px; background:#333; }
+  #status.waiting { background:var(--wait); color:#111; }
+  #status.executing { background:var(--go); color:#111; }
+  button { font:inherit; padding:8px 18px; border-radius:6px; border:0; cursor:pointer; font-weight:600; }
+  button:disabled { opacity:.35; cursor:default; }
+  #proceed { background:var(--go); color:#111; font-size:16px; }
+  #end { background:var(--stop); color:#fff; }
+  label { color:var(--dim); user-select:none; }
+  main { padding:12px 16px; display:grid; gap:14px; }
+  section { background:var(--panel); border-radius:8px; padding:10px; }
+  h2 { margin:0 0 8px; font-size:13px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; }
+  figure { margin:0; }
+  figure img { display:block; max-width:100%; image-rendering:pixelated; border-radius:4px; background:#000; }
+  figcaption { color:var(--dim); font-size:12px; margin-top:3px; }
+  .in img { width:224px; height:224px; }
+  .sphere img { width:720px; }
+  .plan img { width:480px; }
+  pre { margin:0; white-space:pre-wrap; font:12px/1.45 ui-monospace, monospace; color:#cfd3da; }
+  .hint { color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <span id="status">connecting</span>
+  <button id="proceed" disabled>Proceed (Space)</button>
+  <button id="end" disabled>End rollout</button>
+  <label><input type="checkbox" id="auto"> auto-proceed</label>
+  <span class="hint" id="meta"></span>
+</header>
+<main>
+  <section><h2>Policy input (as sent to the server)</h2><div class="row in" id="inputs"></div></section>
+  <section><h2>Sphere</h2><div class="row sphere" id="sphere"></div>
+    <div class="hint">Equirectangular, wrist-camera frame: centre = where cam4 looks, right = +x, up = -y; grid every 90&deg;.
+      Dots: plan cam4 positions (green = executed this chunk, orange = rest of horizon). White outline = wrist image.</div></section>
+  <section><h2>Plan on raw side views</h2><div class="row plan" id="plan"></div></section>
+  <section><h2>State</h2><pre id="info"></pre></section>
+</main>
+<script>
+let seq = -1, waiting = false;
+const $ = id => document.getElementById(id);
+
+function fig(key, label, b64) {
+  let f = document.querySelector(`figure[data-k="${key}"]`);
+  if (!f) {
+    f = document.createElement("figure"); f.dataset.k = key;
+    f.innerHTML = "<img><figcaption></figcaption>";
+  }
+  f.querySelector("img").src = "data:image/jpeg;base64," + b64;
+  f.querySelector("figcaption").textContent = label;
+  return f;
+}
+
+function render(s) {
+  const groups = { inputs: [], sphere: [], plan: [] };
+  for (const [k, b64] of Object.entries(s.images || {})) {
+    const g = k.startsWith("in_") ? "inputs" : k.startsWith("sphere") ? "sphere" : "plan";
+    groups[g].push(fig(k, (s.labels || {})[k] || k, b64));
+  }
+  for (const [g, figs] of Object.entries(groups)) $(g).replaceChildren(...figs);
+}
+
+async function poll() {
+  try {
+    const r = await fetch(`/state?since=${seq}`, { cache: "no-store" });
+    const s = await r.json();
+    if (s.images) render(s);
+    seq = s.seq; waiting = s.waiting;
+    $("status").textContent = s.status + (s.seq ? `  #${s.seq}` : "");
+    $("status").className = waiting ? "waiting" : (s.status === "executing" ? "executing" : "");
+    $("proceed").disabled = $("end").disabled = !waiting;
+    $("auto").checked = s.auto;
+    const i = s.info || {};
+    $("meta").textContent = [i.checkpoint, i.vla_space && `vla_space=${i.vla_space}`,
+      i.episode && `rollout ${i.episode}`, i.step !== undefined && `step ${i.step}`].filter(Boolean).join("  ·  ");
+    $("info").textContent = JSON.stringify(i, null, 1);
+    document.title = (waiting ? "⏸ " : "") + "Sphere obs preview";
+  } catch (e) {
+    $("status").textContent = "disconnected"; $("status").className = "";
+    $("proceed").disabled = $("end").disabled = true;
+  }
+  setTimeout(poll, 150);
+}
+
+async function post(path, body) {
+  await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+function proceed() { if (waiting) { waiting = false; $("proceed").disabled = true; post("/proceed", { seq }); } }
+$("proceed").onclick = proceed;
+$("end").onclick = () => { if (waiting) post("/end", { seq }); };
+$("auto").onchange = e => post("/auto", { on: e.target.checked });
+document.addEventListener("keydown", e => {
+  if (e.code === "Space" && e.target.tagName !== "INPUT") { e.preventDefault(); proceed(); }
+});
+poll();
+</script>
+</body>
+</html>

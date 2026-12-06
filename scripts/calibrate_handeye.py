@@ -113,6 +113,9 @@ def parse_args():
                    help="charuco: squares across. checkerboard: inner corners across")
     g.add_argument("--square", type=float, default=0.03,
                    help="charuco/checkerboard square size [m]")
+    g.add_argument("--marker", type=float, default=None, metavar="M",
+                   help="charuco: side of the ArUco marker inside a square [m] "
+                        "(default: 0.75 x --square)")
 
     g = p.add_argument_group("intrinsics")
     g.add_argument("--intrinsics", default=None, metavar="NAME",
@@ -509,32 +512,28 @@ def probe_intrinsics(camera: str, entry: str = None, write: bool = False,
     finally:
         pipe.stop()
 
-    lines = [
-        f"# {camera} ({spec.serial}) factory intrinsics at "
-        f"{intr.width}x{intr.height}, model {intr.model}. Read off the device, "
-        f"not measured.",
+    from scripts.handeye import render_entry
+
+    header = [
+        f"# {camera} ({spec.serial}) factory intrinsics, model {intr.model}. "
+        f"Read off the device, not measured.",
         "# Extrinsics (frame/t/q) come from scripts/calibrate_handeye.py; until "
         "they are here",
         "# the panel will not draw a trajectory on this camera.",
-        f"{entry or camera}:",
-        f"  height: {intr.height}",
-        f"  width: {intr.width}",
-        "  distortion_model: plumb_bob",
-        "  d:",
     ]
-    lines += [f"    - {float(v)!r}" for v in list(intr.coeffs)[:5]]
-    lines.append("  k:")
-    lines += [f"    - {float(v)!r}" for v in
-              (intr.fx, 0.0, intr.ppx, 0.0, intr.fy, intr.ppy, 0.0, 0.0, 1.0)]
-    block = "\n".join(lines) + "\n"
-    print(block)
+    size = (int(intr.width), int(intr.height))
+    k = np.array([[intr.fx, 0.0, intr.ppx], [0.0, intr.fy, intr.ppy], [0.0, 0.0, 1.0]])
+    fields = {"distortion_model": "plumb_bob",
+              "d": [float(v) for v in list(intr.coeffs)[:5]]}
+    print(render_entry(entry or camera, {**fields, "k": {size: k}}, header))
     if str(intr.model) not in ("distortion.brown_conrady",
                                "distortion.inverse_brown_conrady",
                                "distortion.none"):
         print(f"# NOTE: this stream's distortion model is {intr.model}, which is "
               f"not plumb_bob. The projection code assumes plumb_bob.")
     if write:
-        print(upsert_entry(Path(path or CAMERA_INFO), entry or camera, block))
+        print(merge_entry(Path(path or CAMERA_INFO), entry or camera, fields,
+                          {size: k}, header))
     else:
         print(f"# --write puts this into {path or CAMERA_INFO} for you.")
     return 0
@@ -572,7 +571,11 @@ def save_session(session: Session, out_dir: Path, write_config: bool,
     message = f"saved to {out_dir}"
 
     if write_config:
-        message += "; " + upsert_entry(camera_info, session.args.entry, block)
+        from scripts.handeye import entry_fields, hand_eye_header
+
+        fields = entry_fields(result, session.args.frame)
+        message += "; " + merge_entry(camera_info, session.args.entry, fields,
+                                      fields.pop("k"), [hand_eye_header(result)])
     return message
 
 
@@ -606,7 +609,7 @@ def cross_check(session: Session, robot, camera: str) -> dict | None:
     obj, img = found
     size = (rgb.shape[1], rgb.shape[0])
     ok, rvec, tvec = cv2.solvePnP(obj.reshape(-1, 1, 3), img.reshape(-1, 1, 2),
-                                  calib.scaled_k(size), calib.dist)
+                                  calib.k_at(size), calib.dist)
     if not ok:
         return {"error": "solvePnP failed on the reference camera"}
 
@@ -662,15 +665,46 @@ def upsert_entry(path: Path, name: str, block: str) -> str:
     # contradictory provenance lines and no way to tell which one is true.
     ours = ("# Hand-eye calibration:", "# Extrinsics (frame/t/q)")
     while start > 0 and (lines[start - 1].startswith(ours)
-                         or " factory intrinsics at " in lines[start - 1]):
+                         or " factory intrinsics" in lines[start - 1]):
         start -= 1
     kept = lines[:start] + block.rstrip("\n").splitlines() + [""] + lines[end:]
     path.write_text("\n".join(kept).rstrip("\n") + "\n")
     return f"replaced {name!r} in {path}"
 
 
+def merge_entry(path: Path, name: str, fields: dict, k_by_size: dict,
+                header: list = ()) -> str:
+    """Write `fields` and K for each size in `k_by_size` into entry `name`.
+
+    The entry keeps what this write does not mention: K for other sizes
+    (intrinsics probed at 848x480 must survive a hand-eye solve at 480x270,
+    and the reverse), and t/q/frame when only intrinsics are probed. The
+    entry is re-emitted whole in the per-size format; comments inside it are
+    not kept, those above it and the rest of the file are.
+    """
+    import yaml
+
+    from control.projection import parse_intrinsics
+    from scripts.handeye import render_entry
+
+    path = Path(path)
+    existing = {}
+    if path.exists():
+        existing = (yaml.safe_load(path.read_text()) or {}).get(name) or {}
+    ks = parse_intrinsics(existing, name) if "k" in existing else {}
+    ks.update({tuple(int(v) for v in s): np.asarray(k, dtype=np.float64)
+               for s, k in k_by_size.items()})
+    merged = {key: value for key, value in existing.items()
+              if key not in ("k", "width", "height")}
+    merged.update(fields)
+    merged["k"] = ks
+    if not path.exists():
+        path.write_text("")
+    return upsert_entry(path, name, render_entry(name, merged, header))
+
+
 def read_intrinsics_entry(name: str, path: Path):
-    """(k, dist, (width, height)) from a camera_info.yaml entry, or None.
+    """(k_by_size, dist) from a camera_info.yaml entry, or None.
 
     Deliberately not CameraCalibration.load: that needs `t`/`q` as well, and
     the whole point of the first pass is an entry that has intrinsics and no
@@ -678,21 +712,31 @@ def read_intrinsics_entry(name: str, path: Path):
     """
     import yaml
 
+    from control.projection import parse_intrinsics
+
     if not path.exists():
         return None
     cfg = (yaml.safe_load(path.read_text()) or {}).get(name)
     if not cfg or "k" not in cfg:
         return None
-    return (np.asarray(cfg["k"], dtype=np.float64).reshape(3, 3),
-            np.asarray(cfg.get("d") or [0.0] * 5, dtype=np.float64).ravel()[:5],
-            (int(cfg["width"]), int(cfg["height"])))
+    return (parse_intrinsics(cfg, name),
+            np.asarray(cfg.get("d") or [0.0] * 5, dtype=np.float64).ravel()[:5])
 
 
 def load_fixed_intrinsics(entry: str, size, path=CAMERA_INFO):
-    """k/d from an existing camera_info.yaml entry, scaled to this stream."""
+    """k/d from an existing camera_info.yaml entry, for exactly this stream size."""
     import yaml
 
     found = read_intrinsics_entry(entry, path)
+    if found is not None and tuple(int(v) for v in size) not in found[0]:
+        have = ", ".join(f"{w}x{h}" for w, h in sorted(found[0]))
+        raise SystemExit(
+            f"--intrinsics {entry!r}: {path} has K for {have}, not for the "
+            f"{size[0]}x{size[1]} this camera streams. K is not rescaled between "
+            f"sizes. Stop the robot server so the device is free, then add it:\n"
+            f"    ./scripts/start_all.sh --stop\n"
+            f"    python -m scripts.calibrate_handeye --probe-intrinsics --write\n"
+            f"    ./scripts/start_all.sh")
     if found is None:
         have = sorted((yaml.safe_load(path.read_text()) or {}).keys()) \
             if path.exists() else []
@@ -707,11 +751,8 @@ def load_fixed_intrinsics(entry: str, size, path=CAMERA_INFO):
             f"    python -m scripts.calibrate_handeye --probe-intrinsics --write\n"
             f"    ./scripts/start_all.sh\n"
             f"and run this again.")
-    k, dist, calib_size = found
-    k = k.copy()
-    k[0, :] *= size[0] / calib_size[0]
-    k[1, :] *= size[1] / calib_size[1]
-    return k, dist
+    k_by_size, dist = found
+    return k_by_size[tuple(int(v) for v in size)].copy(), dist
 
 
 def resolve_intrinsics(args, target, size):
@@ -756,7 +797,8 @@ def replay(args) -> int:
     directory = Path(args.replay)
     meta = json.loads((directory / "session.json").read_text())
     target = make_target(args.target, rows=args.rows, cols=args.cols,
-                         square=args.square, dictionary=args.dictionary,
+                         square=args.square, marker=args.marker or 0.0,
+                         dictionary=args.dictionary,
                          marker_size=args.marker_size, marker_id=args.marker_id)
     samples = []
     for i, path in enumerate(sorted(directory.glob("sample_*.npz"))):
@@ -807,7 +849,8 @@ def main():
     from deploy.pi05.overlay import Chain, frame_offset
 
     target = make_target(args.target, rows=args.rows, cols=args.cols,
-                         square=args.square, dictionary=args.dictionary,
+                         square=args.square, marker=args.marker or 0.0,
+                         dictionary=args.dictionary,
                          marker_size=args.marker_size, marker_id=args.marker_id)
 
     robot = RobotClient(args.url)

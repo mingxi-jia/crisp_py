@@ -204,8 +204,46 @@ def main():
           np.allclose(loaded.pos_base_cam, r.position, atol=1e-9))
     check("round-trips the rotation",
           np.allclose(loaded.rot_base_cam, r.T_gripper_cam[:3, :3], atol=1e-9))
-    check("round-trips the intrinsics", np.allclose(loaded.k, r.k, atol=1e-9))
-    check("records the image size", loaded.calib_size == IMAGE_SIZE)
+    check("records the image size", loaded.sizes == [IMAGE_SIZE])
+    check("round-trips the intrinsics", np.allclose(loaded.k_at(IMAGE_SIZE), r.k, atol=1e-9))
+
+    print("\n=== --write merges into the entry instead of replacing it ===")
+    import yaml
+    from scripts.calibrate_handeye import merge_entry
+    from scripts.handeye import entry_fields, hand_eye_header
+
+    other_size, other_k = (848, 480), TRUE_K * 1.5
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+        f.write("# top comment survives\n"
+                "cam1:\n  d: [0, 0, 0, 0, 0]\n  k: {640x480: [1, 0, 2, 0, 3, 4, 0, 0, 1]}\n"
+                "  t: [0, 0, 0]\n  q: [0, 0, 0, 1]\n\n"
+                "cam4:\n  distortion_model: plumb_bob\n  d: [0, 0, 0, 0, 0]\n"
+                f"  k: {{848x480: {other_k.ravel().tolist()}}}\n")
+        merge_path = Path(f.name)
+    fields = entry_fields(r, "fr3_hand_tcp")
+    merge_entry(merge_path, "cam4", fields, fields.pop("k"), [hand_eye_header(r)])
+    merged = CameraCalibration.load("cam4", merge_path)
+    check("keeps K for the size it did not solve at",
+          merged is not None and np.allclose(merged.k_at(other_size), other_k))
+    check("adds K for the size it solved at", np.allclose(merged.k_at(IMAGE_SIZE), r.k, atol=1e-9))
+    check("writes the hand-eye pose", np.allclose(merged.pos_base_cam, r.position, atol=1e-9))
+    text = merge_path.read_text()
+    data = yaml.safe_load(text)
+    check("leaves other entries and comments alone",
+          text.startswith("# top comment survives") and data["cam1"]["k"] == {"640x480": [1, 0, 2, 0, 3, 4, 0, 0, 1]})
+    check("no legacy width/height keys", "width" not in data["cam4"] and "height" not in data["cam4"])
+    merge_entry(merge_path, "cam4", {"d": [0.1] * 5}, {other_size: other_k * 2})
+    again = CameraCalibration.load("cam4", merge_path)
+    check("probing intrinsics again keeps the pose",
+          again is not None and np.allclose(again.pos_base_cam, r.position, atol=1e-9)
+          and np.allclose(again.k_at(other_size), other_k * 2)
+          and np.allclose(again.k_at(IMAGE_SIZE), r.k, atol=1e-9))
+    try:
+        again.k_at((1280, 720))
+        ok = False
+    except ValueError:
+        ok = True
+    check("a size with no K is an error, not a rescale", ok)
 
     print("\n=== the panel can serialise all of it ===")
     # The panel hands these dicts to Flask's JSON encoder, which rejects

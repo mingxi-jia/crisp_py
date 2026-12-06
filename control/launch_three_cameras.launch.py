@@ -112,32 +112,6 @@ def generate_launch_description():
                 }]
             ),
         ]),
-
-        # Static transforms for each camera
-
-        Node(
-            package='tf2_ros',
-            executable='static_transform_publisher',
-            name='bob_link_broadcaster',
-            arguments=['0.61482', '0.523489', '0.638426', '0.321738', '0.30324', '-0.611973', '0.655759', 'fr3_link0', 'cam1_link']
-            # arguments=['0.55482', '0.483489', '0.659426', '0.321738', '0.30324', '-0.611973', '0.655759', 'fr3_link0', 'cam1_link']
-        ),
-        Node(
-            package='tf2_ros',
-            executable='static_transform_publisher',
-            name='mel_link_broadcaster',
-            arguments=['0.508074', '-0.522051', '0.682903', '-0.330997', '0.343186', '0.628994', '0.614029', 'fr3_link0', 'cam2_link']
-        ),
-        Node(
-            package='tf2_ros',
-            executable='static_transform_publisher',
-            name='dave_link_broadcaster',
-            arguments=['1.260047', '-0.08', '0.625', '-0.300660', '-0.006615', '0.953625', '0.012632', 'fr3_link0', 'cam3_link']
-        ),
-        Node(
-            package='tf2_ros',
-            executable='static_transform_publisher',
-            name='workspace_link_broadcaster',
-            arguments=['0.5', '0.0', '0.0', '0.0', '0.0', '0.0', '1.0', 'fr3_link0', 'workspace_link']
-        ),
+        # No static camera transforms here: nothing reads them from TF. Camera poses
+        # live in config/camera_info.yaml and are read from there.
     ])

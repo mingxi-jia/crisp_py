@@ -1,0 +1,32 @@
+# Task config: candy_sort
+#
+# home_config is this task's home joint pose in radians, joints 1-7.
+# Select it at bring-up:  ./scripts/start_all.sh --task candy_sort
+# Recapture it:           python -m control.home_pose --task candy_sort
+home_config:
+- 0.10607480626555983
+- -0.32926124590646016
+- -0.07888404121671994
+- -2.3615673082408883
+- -0.0560108584022332
+- 2.0556449601822098
+- 0.0851060418019346
+time_to_home: 5.0
+home_cartesian:
+  fingertip_xyz:
+  - 0.452
+  - 0.003
+  - 0.2468
+  fingertip_quat_xyzw:
+  - 0.9998
+  - -0.0142
+  - 0.012
+  - 0.0115
+  ee_xyz:
+  - 0.4495
+  - 0.0055
+  - 0.3528
+  note: robot base frame, metres; forward kinematics of home_config (fingertip is
+    what control.control_basics --goto takes)
+captured_at: '2026-11-20'
+captured_from: /joint_states

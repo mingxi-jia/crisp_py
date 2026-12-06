@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rollout inspector</title>
+<style>
+  :root {
+    --surface: #fcfcfb; --panel: #f3f2ee; --ink: #0b0b0b; --ink2: #52514e; --grid: #e4e3df;
+    --line: #d3d2cc; --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --neutral: #52514e;
+    --cursor: #0b0b0b; --warn: #b3261e; --band: #ecebe6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface: #1a1a19; --panel: #242422; --ink: #f0efec; --ink2: #c3c2b7; --grid: #32322f;
+      --line: #45453f; --s1: #3987e5; --s2: #d95926; --s3: #199e70; --neutral: #c3c2b7;
+      --cursor: #f0efec; --warn: #e66767; --band: #2b2b28;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface); color: var(--ink);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1500px; margin: 0 auto; padding: 12px 16px 40px; }
+  form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  form label { color: var(--ink2); }
+  input[type=text] { flex: 1 1 420px; min-width: 240px; padding: 7px 9px; font: inherit;
+         font-family: ui-monospace, monospace; font-size: 13px; color: var(--ink);
+         background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+  button, select { font: inherit; padding: 6px 12px; color: var(--ink); background: var(--panel);
+         border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  #msg { margin: 8px 0 0; color: var(--warn); min-height: 0; white-space: pre-wrap; }
+  #meta { margin: 10px 0 2px; color: var(--ink2); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+  #meta b { color: var(--ink); font-weight: 600; }
+  #notes { color: var(--ink2); font-size: 13px; margin: 2px 0 0; padding-left: 18px; }
+  #videos { display: grid; gap: 6px; margin-top: 10px; }
+  #videos figure { margin: 0; position: relative; background: #000; border-radius: 4px; overflow: hidden; }
+  #videos video { width: 100%; display: block; }
+  #videos figcaption { position: absolute; left: 6px; top: 4px; color: #fff; font-size: 12px;
+         background: rgba(0,0,0,.55); padding: 1px 6px; border-radius: 3px; }
+  #controls { display: flex; gap: 8px; align-items: center; margin: 10px 0 6px; flex-wrap: wrap; }
+  #clock { font-family: ui-monospace, monospace; font-size: 13px; color: var(--ink2); margin-left: 4px; }
+  #controls .spacer { flex: 1; }
+  #controls label { color: var(--ink2); font-size: 13px; }
+  .hint { color: var(--ink2); font-size: 12px; }
+  /* The progress bar and every plot share these side paddings, so one x is one moment. */
+  .lane { padding-left: 58px; padding-right: 128px; }
+  #bar { position: relative; height: 22px; background: var(--panel); border: 1px solid var(--line);
+         border-radius: 4px; cursor: pointer; touch-action: none; }
+  #barfill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--line); border-radius: 3px 0 0 3px; }
+  #barhead { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--cursor); }
+  .chart { position: relative; margin-top: 14px; }
+  .chart h3 { margin: 0 0 2px 58px; font-size: 13px; font-weight: 600; display: flex; gap: 14px;
+         align-items: baseline; flex-wrap: wrap; }
+  .chart h3 small { font-weight: 400; color: var(--ink2); }
+  .chart h3 { cursor: pointer; user-select: none; margin-left: 42px; }
+  .chart h3 .fold { width: 2px; margin-right: 0; }
+  .chart h3 .fold::before { content: "▾"; color: var(--ink2); }
+  .chart.folded h3 .fold::before { content: "▸"; }
+  .chart.folded canvas, .chart.folded .legend { display: none; }
+  .chart.folded { margin-top: 6px; }
+  .legend { display: inline-flex; gap: 12px; font-weight: 400; color: var(--ink2); font-size: 12px; }
+  .legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle;
+         margin-right: 4px; }
+  .legend i.dash { border-top-style: dashed; }
+  .chart canvas { display: block; width: 100%; cursor: crosshair; touch-action: none; }
+  #tip { position: fixed; pointer-events: none; display: none; z-index: 5; background: var(--surface);
+         border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 12px;
+         box-shadow: 0 2px 10px rgba(0,0,0,.18); font-family: ui-monospace, monospace; white-space: pre; }
+  #tip i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 6px; }
+  footer { margin-top: 16px; color: var(--ink2); font-size: 12px; }
+  footer a { color: inherit; }
+  #empty { margin-top: 40px; color: var(--ink2); }
+</style>
+</head>
+<body>
+<main>
+  <form id="form">
+    <label for="path">Rollout folder</label>
+    <input type="text" id="path" list="recent" placeholder="rollouts/pod_cotrain_setfrz_001" autocomplete="off" spellcheck="false">
+    <datalist id="recent"></datalist>
+    <button class="primary" type="submit">Load</button>
+    <button type="button" id="prev" disabled title="previous rollout in the same folder">&larr; Prev</button>
+    <button type="button" id="next" disabled title="next rollout in the same folder">Next &rarr;</button>
+  </form>
+  <div id="msg"></div>
+  <div id="empty">Type a rollout folder (absolute, or relative to the repo) and press Load. The box suggests the newest rollouts.</div>
+
+  <div id="view" hidden>
+    <div id="meta"></div>
+    <ul id="notes"></ul>
+    <div id="videos"></div>
+    <div id="controls">
+      <button id="play" class="primary">Play</button>
+      <button id="back" title="previous frame (Left)">&#9664;</button>
+      <button id="fwd" title="next frame (Right)">&#9654;</button>
+      <label>speed <select id="speed"><option>0.1</option><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
+      <label>plot window <select id="zoom"><option value="0" selected>whole rollout</option><option value="30">30 s</option><option value="10">10 s</option><option value="4">4 s</option></select></label>
+      <button id="foldall" title="fold every plot">Fold all</button>
+      <button id="unfoldall" title="unfold every plot">Unfold all</button>
+      <span id="clock"></span>
+      <span class="spacer"></span>
+      <span class="hint">Space play &middot; &larr; &rarr; frame &middot; Shift+&larr; &rarr; 1 s &middot; click or drag the bar or any plot to seek</span>
+    </div>
+    <div class="lane"><div id="bar"><div id="barfill"></div><div id="barhead"></div></div></div>
+    <div id="charts"></div>
+    <footer id="foot"></footer>
+  </div>
+</main>
+<div id="tip"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const PADL = 58, PADR = 128, PADT = 6, PADB = 20;
+let R = null;                 // the loaded rollout
+let videos = [];              // <video> elements; videos[0] is the clock
+let charts = [];
+let cur = 0;                  // cursor: video time [s]
+let hover = null;             // hovered time [s] or null
+
+// ------------------------------------------------------------------ loading
+async function boot() {
+  const start = await (await fetch("/api/start")).json();
+  fillRecent(start.recent);
+  const q = new URLSearchParams(location.search).get("path") || start.initial;
+  const t = parseFloat(new URLSearchParams(location.search).get("t"));
+  if (q) { $("path").value = q; load(q, isFinite(t) ? t : 0); }
+}
+function fillRecent(list) {
+  $("recent").innerHTML = (list || []).map(p => `<option value="${p.replace(/"/g, "&quot;")}">`).join("");
+}
+async function load(path, at = 0) {
+  $("msg").textContent = "";
+  let d;
+  try {
+    d = await (await fetch("/api/load?path=" + encodeURIComponent(path))).json();
+  } catch (e) { $("msg").textContent = "Could not reach the inspector server: " + e; return; }
+  if (!d.ok) { $("msg").textContent = "Could not load " + path + "\n" + d.error; return; }
+  R = d;
+  $("path").value = d.path;
+  history.replaceState(null, "", "?path=" + encodeURIComponent(d.path));
+  document.title = d.name + " · rollout inspector";
+  fillRecent(d.recent);
+  $("prev").disabled = !d.prev; $("next").disabled = !d.next;
+  $("empty").hidden = true; $("view").hidden = false;
+  buildMeta(); buildVideos(); buildCharts();
+  cur = 0; hover = null;
+  setPlaying(false);
+  if (at > 0) seek(at); else redraw();
+}
+$("form").addEventListener("submit", e => { e.preventDefault(); if ($("path").value.trim()) load($("path").value); });
+$("prev").onclick = () => R && R.prev && load(R.prev);
+$("next").onclick = () => R && R.next && load(R.next);
+
+function fmt(v, d = 1) { return v == null || !isFinite(v) ? "–" : v.toFixed(d); }
+function buildMeta() {
+  const m = R.meta, c = m.commands || {};
+  const parts = [`<span><b>${R.name}</b></span>`];
+  if (m.task) parts.push(`<span>task <b>${m.task}</b></span>`);
+  if (m.status) parts.push(`<span>ended <b>${m.status}</b></span>`);
+  if (m.start) parts.push(`<span>${m.start}</span>`);
+  parts.push(`<span><b>${fmt(R.duration)}</b> s, ${R.n_frames} frames @ ${R.fps} fps</span>`);
+  if (m.ticks != null) parts.push(`<span>${m.ticks} ticks, ${m.inferences} inferences</span>`);
+  if (c.pos_err_mm) parts.push(`<span>position error mean <b>${fmt(c.pos_err_mm.mean)}</b> · p95 <b>${fmt(c.pos_err_mm.p95)}</b> · max <b>${fmt(c.pos_err_mm.max)}</b> mm</span>`);
+  if (c.rot_err_deg) parts.push(`<span>rotation error mean <b>${fmt(c.rot_err_deg.mean, 2)}</b> · max <b>${fmt(c.rot_err_deg.max, 2)}</b>°</span>`);
+  $("meta").innerHTML = parts.join("");
+  $("notes").innerHTML = R.notes.map(n => `<li>${n}</li>`).join("");
+  const q = "path=" + encodeURIComponent(R.path);
+  $("foot").innerHTML = (R.has_commands
+      ? `Error = commanded − measured, TCP in the robot base frame. Some error while moving is tracking lag: the target is stepped ahead of the arm. <a href="/file?${q}&name=commands.csv">Download commands.csv</a> · `
+      : "") + `<a href="/file?${q}&name=rollout.json" target="_blank">rollout.json</a>`;
+}
+
+// ------------------------------------------------------------------ videos
+function buildVideos() {
+  const box = $("videos");
+  box.innerHTML = "";
+  box.style.gridTemplateColumns = `repeat(${R.cameras.length}, 1fr)`;
+  videos = R.cameras.map(cam => {
+    const fig = document.createElement("figure");
+    const v = document.createElement("video");
+    v.src = `/video?path=${encodeURIComponent(R.path)}&cam=${encodeURIComponent(cam)}`;
+    v.muted = true; v.playsInline = true; v.preload = "auto";
+    v.addEventListener("error", () => {
+      $("msg").textContent = `The browser could not play ${cam}.mp4` + (v.error ? ` (${v.error.message || "code " + v.error.code})` : "");
+    });
+    v.addEventListener("loadeddata", () => { fig.dataset.ready = "1"; });
+    const cap = document.createElement("figcaption");
+    cap.textContent = cam;
+    fig.append(v, cap); box.append(fig);
+    return v;
+  });
+  videos[0].addEventListener("ended", () => setPlaying(false));
+}
+let playing = false;
+function setPlaying(on) {
+  playing = on;
+  $("play").textContent = on ? "Pause" : "Play";
+  const rate = parseFloat($("speed").value);
+  for (const v of videos) {
+    v.playbackRate = rate;
+    if (on) v.play().catch(() => {}); else v.pause();
+  }
+  if (on) requestAnimationFrame(tick);
+}
+function seek(t) {
+  if (!R) return;
+  cur = Math.max(0, Math.min(R.duration - 0.5 / R.fps, t));
+  // Land mid-frame: a time on the boundary can show either neighbour.
+  const snapped = (Math.floor(cur * R.fps) + 0.5) / R.fps;
+  for (const v of videos) v.currentTime = snapped;
+  redraw();
+}
+function tick() {
+  if (!playing || !videos.length) return;
+  cur = videos[0].currentTime;
+  for (const v of videos.slice(1))            // keep the other cameras on the clock camera
+    if (Math.abs(v.currentTime - cur) > 0.1) v.currentTime = cur;
+  redraw();
+  requestAnimationFrame(tick);
+}
+$("play").onclick = () => {
+  if (!playing && R && cur >= R.duration - 1.5 / R.fps) seek(0);
+  setPlaying(!playing);
+};
+$("back").onclick = () => { setPlaying(false); seek(cur - 1 / R.fps); };
+$("fwd").onclick = () => { setPlaying(false); seek(cur + 1 / R.fps); };
+$("speed").onchange = () => { for (const v of videos) v.playbackRate = parseFloat($("speed").value); };
+$("zoom").onchange = redraw;
+$("foldall").onclick = () => setAllFolded(true);
+$("unfoldall").onclick = () => setAllFolded(false);
+document.addEventListener("keydown", e => {
+  if (!R || e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === " ") { e.preventDefault(); $("play").click(); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault(); setPlaying(false);
+    seek(cur + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / R.fps));
+  }
+});
+
+// ------------------------------------------------------------------ shared time axis
+function view() {             // [t0, t1] shown by the bar and every plot
+  const w = parseFloat($("zoom").value), D = R.duration || 1;
+  if (!w || w >= D) return [0, D];
+  const t0 = Math.max(0, Math.min(D - w, cur - w / 2));
+  return [t0, t0 + w];
+}
+function dragSeek(el, toTime) {
+  let down = false;
+  const go = e => { setPlaying(false); seek(toTime(e)); };
+  el.addEventListener("pointerdown", e => { down = true; el.setPointerCapture(e.pointerId); go(e); });
+  el.addEventListener("pointermove", e => { if (down) go(e); });
+  el.addEventListener("pointerup", () => { down = false; });
+  el.addEventListener("pointercancel", () => { down = false; });
+}
+dragSeek($("bar"), e => {
+  const r = $("bar").getBoundingClientRect(), [t0, t1] = view();
+  return t0 + (e.clientX - r.left) / r.width * (t1 - t0);
+});
+
+// ------------------------------------------------------------------ charts
+// A series: {name, color (css var), dash, data, digits}. Colour means the same
+// axis everywhere (x, y, z); dashed = commanded, solid = measured.
+function specs() {
+  const S = R.series, out = [];
+  const ax = ["x", "y", "z"], col = ["--s1", "--s2", "--s3"];
+  if (S.err) {
+    out.push({title: "Position error", sub: "commanded − measured [mm]", unit: "mm", zero: true, minSpan: 4,
+              series: [...ax.map((a, i) => ({name: a, color: col[i], data: S.err[i]})),
+                       {name: "|error|", color: "--neutral", data: S.err_norm, thin: true}], marks: S.limited});
+    out.push({title: "Rotation error", sub: "commanded − measured, rotation vector [deg]", unit: "°", zero: true, minSpan: 1,
+              digits: 2, series: [...ax.map((a, i) => ({name: "r" + a, color: col[i], data: S.rot[i]})),
+                                  {name: "|error|", color: "--neutral", data: S.rot_norm, thin: true}]});
+  }
+  if (S.meas) for (let i = 0; i < 3; i++) {
+    const series = [];
+    if (S.cmd) series.push({name: "commanded", color: col[i], data: S.cmd[i], dash: true});
+    series.push({name: "measured", color: col[i], data: S.meas[i]});
+    out.push({title: `TCP ${ax[i]}`, sub: "[mm], robot base frame", unit: "mm", minSpan: 10, series, h: 120});
+  }
+  if (S.grip_meas) {
+    const series = [];
+    if (S.grip_cmd) series.push({name: "commanded", color: "--neutral", data: S.grip_cmd, dash: true, step: true});
+    series.push({name: "measured", color: "--neutral", data: S.grip_meas});
+    out.push({title: "Gripper", sub: "1 = open, 0 = closed", unit: "", minSpan: 1, digits: 2, series, h: 90, fixed: [-0.05, 1.05]});
+  }
+  return out;
+}
+let folded = {};
+try { folded = JSON.parse(localStorage.getItem("rollout_inspect_folded") || "{}"); } catch (e) {}
+// ?fold=Title,Title in the URL folds those plots on load.
+for (const t of (new URLSearchParams(location.search).get("fold") || "").split(",")) if (t) folded[t] = true;
+function setAllFolded(on) {
+  for (const c of charts) {
+    c.folded = on; folded[c.spec.title] = on;
+    c.cv.parentElement.classList.toggle("folded", on);
+  }
+  try { localStorage.setItem("rollout_inspect_folded", JSON.stringify(folded)); } catch (e) {}
+  redraw();
+}
+function buildCharts() {
+  const box = $("charts");
+  box.innerHTML = "";
+  charts = specs().map(spec => {
+    const div = document.createElement("div");
+    div.className = "chart";
+    const legend = spec.series.map(s =>
+      `<span><i class="${s.dash ? "dash" : ""}" style="border-color:var(${s.color})"></i>${s.name}</span>`).join("");
+    div.innerHTML = `<h3 title="click to fold / unfold"><span class="fold"></span>${spec.title} <small>${spec.sub}</small><span class="legend">${legend}</span></h3>`;
+    const cv = document.createElement("canvas");
+    cv.style.height = (spec.h || 170) + "px";
+    div.append(cv); box.append(div);
+    const chart = {spec, cv, folded: !!folded[spec.title]};
+    div.classList.toggle("folded", chart.folded);
+    // Folding is remembered per plot title, so it carries over to the next rollout.
+    div.querySelector("h3").addEventListener("click", () => {
+      chart.folded = !chart.folded;
+      div.classList.toggle("folded", chart.folded);
+      folded[spec.title] = chart.folded;
+      try { localStorage.setItem("rollout_inspect_folded", JSON.stringify(folded)); } catch (e) {}
+      redraw();
+    });
+    const toTime = e => {
+      const r = cv.getBoundingClientRect(), [t0, t1] = view();
+      const f = (e.clientX - r.left - PADL) / (r.width - PADL - PADR);
+      return t0 + Math.max(0, Math.min(1, f)) * (t1 - t0);
+    };
+    dragSeek(cv, toTime);
+    cv.addEventListener("pointermove", e => { hover = toTime(e); showTip(chart, e); redraw(); });
+    cv.addEventListener("pointerleave", () => { hover = null; $("tip").style.display = "none"; redraw(); });
+    return chart;
+  });
+}
+function indexAt(t) {           // nearest sample to time t
+  const T = R.series.t;
+  if (!T || !T.length) return -1;
+  let lo = 0, hi = T.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= t) lo = m; else hi = m; }
+  return Math.abs(T[lo] - t) <= Math.abs(T[hi] - t) ? lo : hi;
+}
+function niceStep(span, n) {
+  const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+function drawChart(chart, t0, t1) {
+  const {spec, cv} = chart, T = R.series.t;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const x0 = PADL, x1 = W - PADR, y0 = PADT, y1 = H - PADB;
+  const X = t => x0 + (t - t0) / (t1 - t0) * (x1 - x0);
+  let a = indexAt(t0), b = indexAt(t1);
+  a = Math.max(0, a - 1); b = Math.min(T.length - 1, b + 1);
+
+  // y range from what is in view, never tighter than minSpan
+  let lo = Infinity, hi = -Infinity;
+  if (spec.fixed) [lo, hi] = spec.fixed;
+  else {
+    for (const s of spec.series) for (let i = a; i <= b; i++) {
+      const v = s.data[i];
+      if (v != null) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    }
+    if (!isFinite(lo)) { lo = -1; hi = 1; }
+    if (spec.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+    const span = Math.max(hi - lo, spec.minSpan || 1), mid = (lo + hi) / 2;
+    lo = mid - span * 0.56; hi = mid + span * 0.56;
+  }
+  const Y = v => y1 - (v - lo) / (hi - lo) * (y1 - y0);
+
+  g.font = "11px system-ui, sans-serif";
+  g.lineWidth = 1;
+  const ink2 = css("--ink2"), grid = css("--grid");
+  // grid + y labels
+  const ys = niceStep(hi - lo, Math.max(2, Math.floor((y1 - y0) / 34)));
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (let v = Math.ceil(lo / ys) * ys; v <= hi + 1e-9; v += ys) {
+    const y = Math.round(Y(v)) + 0.5;
+    g.strokeStyle = grid; g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+    g.fillStyle = ink2; g.fillText(Math.abs(v) < 1e-9 ? "0" : +v.toFixed(3), x0 - 6, y);
+  }
+  if (spec.zero && lo < 0 && hi > 0) {
+    g.strokeStyle = ink2; g.beginPath(); g.moveTo(x0, Math.round(Y(0)) + 0.5); g.lineTo(x1, Math.round(Y(0)) + 0.5); g.stroke();
+  }
+  // x labels (seconds of video)
+  const xs = niceStep(t1 - t0, Math.max(2, Math.floor((x1 - x0) / 90)));
+  g.textAlign = "center"; g.textBaseline = "top";
+  for (let t = Math.ceil(t0 / xs) * xs; t <= t1 + 1e-9; t += xs) {
+    g.fillStyle = ink2; g.fillText(+t.toFixed(2) + " s", X(t), y1 + 5);
+    g.strokeStyle = grid; g.beginPath(); g.moveTo(Math.round(X(t)) + 0.5, y1); g.lineTo(Math.round(X(t)) + 0.5, y1 + 3); g.stroke();
+  }
+  // ticks where a safety limit changed the target
+  if (spec.marks && spec.marks.length) {
+    g.fillStyle = css("--warn");
+    for (const i of spec.marks) if (i >= a && i <= b) g.fillRect(X(T[i]) - 1, y0, 2, 4);
+  }
+  // series
+  g.save(); g.beginPath(); g.rect(x0, y0 - 2, x1 - x0, y1 - y0 + 4); g.clip();
+  for (const s of spec.series) {
+    g.strokeStyle = css(s.color); g.lineWidth = s.thin ? 1 : 2; g.lineJoin = "round";
+    g.globalAlpha = s.thin ? 0.75 : 1;
+    g.setLineDash(s.dash ? [5, 4] : []);
+    g.beginPath();
+    let pen = false, prevY = 0;
+    for (let i = a; i <= b; i++) {
+      const v = s.data[i];
+      if (v == null) { pen = false; continue; }
+      const x = X(T[i]), y = Y(v);
+      if (!pen) { g.moveTo(x, y); pen = true; }
+      else { if (s.step) g.lineTo(x, prevY); g.lineTo(x, y); }
+      prevY = y;
+    }
+    g.stroke();
+  }
+  g.restore(); g.setLineDash([]); g.globalAlpha = 1;
+
+  // hover crosshair, then the playback cursor on top
+  if (hover != null && hover >= t0 && hover <= t1) {
+    g.strokeStyle = ink2; g.lineWidth = 1; g.setLineDash([2, 3]);
+    g.beginPath(); g.moveTo(X(hover), y0); g.lineTo(X(hover), y1); g.stroke(); g.setLineDash([]);
+  }
+  if (cur >= t0 && cur <= t1) {
+    g.strokeStyle = css("--cursor"); g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(X(cur), y0); g.lineTo(X(cur), y1); g.stroke();
+  }
+  // values at the playback cursor, in the right margin: ink text, a colour key beside it
+  const k = indexAt(cur);
+  g.textAlign = "left"; g.textBaseline = "middle"; g.font = "11px ui-monospace, monospace";
+  spec.series.forEach((s, n) => {
+    const y = y0 + 9 + n * 15, v = k >= 0 ? s.data[k] : null;
+    g.strokeStyle = css(s.color); g.lineWidth = 2; g.setLineDash(s.dash ? [3, 2] : []);
+    g.beginPath(); g.moveTo(x1 + 10, y); g.lineTo(x1 + 22, y); g.stroke(); g.setLineDash([]);
+    g.fillStyle = css("--ink");
+    g.fillText(`${s.name.padEnd(4)} ${v == null ? "–" : v.toFixed(spec.digits ?? 1)}`, x1 + 27, y);
+  });
+}
+function showTip(chart, e) {
+  const k = indexAt(hover), tip = $("tip");
+  if (k < 0) { tip.style.display = "none"; return; }
+  const {spec} = chart;
+  tip.innerHTML = `<b>${R.series.t[k].toFixed(2)} s</b>  frame ${Math.min(R.n_frames - 1, Math.floor(R.series.t[k] * R.fps))}\n` +
+    spec.series.map(s => `<i style="background:var(${s.color})"></i>${s.name.padEnd(10)} ${
+      s.data[k] == null ? "–" : s.data[k].toFixed(spec.digits ?? 1)} ${spec.unit}`).join("\n");
+  tip.style.display = "block";
+  const w = tip.offsetWidth, x = e.clientX + 14 + w > innerWidth ? e.clientX - w - 14 : e.clientX + 14;
+  tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px";
+}
+
+function redraw() {
+  if (!R) return;
+  const [t0, t1] = view(), f = Math.max(0, Math.min(1, (cur - t0) / (t1 - t0)));
+  $("barfill").style.width = (f * 100) + "%";
+  $("barhead").style.left = `calc(${f * 100}% - 1px)`;
+  const frame = Math.min(R.n_frames - 1, Math.floor(cur * R.fps + 1e-6));
+  $("clock").textContent = `${cur.toFixed(2)} / ${R.duration.toFixed(2)} s   frame ${frame} / ${R.n_frames - 1}` +
+    (t1 - t0 < R.duration - 1e-6 ? `   showing ${t0.toFixed(1)}–${t1.toFixed(1)} s` : "");
+  if (R.series.t && R.series.t.length) for (const c of charts) if (!c.folded) drawChart(c, t0, t1);
+}
+addEventListener("resize", redraw);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
+boot();
+</script>
+</body>
+</html>

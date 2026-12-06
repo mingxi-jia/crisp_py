@@ -1,63 +1,123 @@
-# Camera configuration for the direct RealSense backend.
-#
-# Read by control/robot_server.py at startup. This is the single place camera
-# identity and stream settings live -- the ROS launch file is only used by the
-# legacy 'ros' backend.
+# Camera configuration -- the one camera setup the rig runs with, for every job:
+# teleop, recording, policy deploy, calibration, FFS depth. Read by
+# control/robot_server.py (direct RealSense backend), the recorders and
+# record/tune_cameras.py. There are no per-situation variants: a policy runs on
+# what the data was recorded with, which is this.
 #
 # Names are roles, not hardware slots: `agentview` is whichever camera watches
 # the workspace and `inhand` is whichever one rides the gripper, so swapping a
 # device is a serial change here and nothing else. They are the keys every
 # observation is returned under, and what --external-camera / --wrist-camera
-# take. (The legacy 'ros' backend still publishes /cam1 and /cam4 topics; its
-# names come from control/launch_cameras.launch.py, not from this file.)
+# take. Find serials with:  python -m control.observer --devices
 #
-# calibration: which entry in config/camera_info.yaml describes this camera's
-# intrinsics and its pose in the robot base frame. It is a separate key
-# because that file is named after whichever rig was calibrated, and those
-# names drift from these roles -- the camera now called `agentview` was
-# calibrated as `cam3`. Used by the pi0.5 panel to project the predicted
-# trajectory onto the image; a camera without one simply gets no overlay.
+# calibration: the camera's entry in config/camera_info.yaml (intrinsics per
+# image size + pose). The camera called agentview was calibrated as cam3.
 #
-# Find serials with:  python -m control.observer --devices
+# All four at 848x480 -- the size the cameras launch and the data is stored at;
+# the 480x270 that policies see is made from it in software
+# (deploy/sphere/ffs_depth.small). IR pair on (FFS depth, recording), emitter
+# off (clean passive IR). Exposure fixed and every image option pinned, tuned
+# with record/tune_cameras.py on 2026-11-20.
 #
 # exposure_us: motion blur is exposure time, not frame rate. A gripper moving
-# at 0.3 m/s smears 10 mm during a 33 ms exposure. Auto-exposure optimises for
-# brightness and picks long exposures, so pin it manually and raise gain to
-# compensate. Setting exposure_us implies auto_exposure: false.
-#   ~5000 us   crisp under good light, needs gain
-#   ~10000 us  a reasonable compromise
-#   auto       omit exposure_us (brightest, blurriest)
+# at 0.3 m/s smears 10 mm during a 33 ms exposure. Auto exposure picks long
+# exposures for brightness, so pin it and raise gain. Setting exposure_us
+# implies auto_exposure: false.
 #
-# depth: off unless something actually reads it. The pi0.5 observation is two
-# RGB images plus joint positions, and a depth stream costs ~40% of a camera's
-# USB bandwidth plus a depth-to-colour alignment pass.
+# depth: off. Nothing reads the sensor depth stream (FFS makes depth from the
+# IR pair), and it costs ~40% of a camera's USB bandwidth plus an alignment pass.
 
 inhand_camera: inhand
-
 cameras:
-  agentview:                   # workspace view (static, blurs least)
-    serial: "239222303046"
-    calibration: cam3          # entry in config/camera_info.yaml
+  cam1:
+    serial: '234322306820'
+    calibration: cam1
     width: 848
     height: 480
     fps: 15
     depth: false
-    exposure_us: 20000
-    gain: 64
-
-  inhand:                      # in-hand (D405) -- moves with the gripper, so
-    serial: "218722271574"      # it is the one that actually blurs
-    calibration: cam4          # entry in config/camera_info.yaml. Needs a
-                               # `frame:` line: this camera rides the gripper,
-                               # so its pose is fixed relative to that link,
-                               # not to the robot base. Until that entry
-                               # exists the panel simply skips this camera.
-    width: 480
-    height: 270
+    ir: true
+    auto_exposure: false
+    exposure_us: 6000
+    gain: 95
+    ir_auto_exposure: false
+    ir_exposure_us: 6000
+    ir_gain: 52
+    emitter: false
+    auto_white_balance: true
+    brightness: 0
+    contrast: 50
+    saturation: 64
+    sharpness: 50
+    gamma: 300
+    hue: 0
+    backlight_compensation: false
+    laser_power: 150
+  cam2:
+    serial: '239222303414'
+    calibration: cam2
+    width: 848
+    height: 480
     fps: 15
     depth: false
-    # 5 ms/gain 96 was picked from blur arithmetic alone and was visibly
-    # grainy: SNR 13 raw, 24 at the policy input. 10 ms/gain 64 measures
-    # SNR 20 raw / 35 at the input for 4.8 px blur instead of 2.4 px.
-    exposure_us: 10000
-    gain: 64
+    ir: true
+    auto_exposure: false
+    exposure_us: 6000
+    gain: 94
+    ir_auto_exposure: false
+    ir_exposure_us: 6000
+    ir_gain: 52
+    emitter: false
+    auto_white_balance: true
+    brightness: 0
+    contrast: 50
+    saturation: 64
+    sharpness: 50
+    gamma: 300
+    hue: 0
+    backlight_compensation: false
+    laser_power: 150
+  agentview:
+    serial: '239222303046'
+    calibration: cam3
+    width: 848
+    height: 480
+    fps: 15
+    depth: false
+    ir: true
+    auto_exposure: false
+    exposure_us: 6000
+    gain: 95
+    ir_auto_exposure: false
+    ir_exposure_us: 6000
+    ir_gain: 66
+    emitter: false
+    auto_white_balance: true
+    brightness: 0
+    contrast: 50
+    saturation: 64
+    sharpness: 50
+    gamma: 300
+    hue: 0
+    backlight_compensation: false
+    laser_power: 150
+  inhand:
+    serial: '218722271574'
+    calibration: cam4
+    width: 848
+    height: 480
+    fps: 15
+    depth: false
+    ir: true
+    auto_exposure: false
+    exposure_us: 6000
+    gain: 95
+    emitter: false
+    auto_white_balance: true
+    brightness: 0
+    contrast: 50
+    saturation: 64
+    sharpness: 50
+    gamma: 300
+    hue: -1
+    backlight_compensation: false

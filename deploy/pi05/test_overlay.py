@@ -137,7 +137,7 @@ def main():
     axis_point = cal.pos_base_cam + cal.rot_base_cam @ np.array([0.0, 0.0, 1.5])
     for size in [(480, 270), (848, 480)]:
         uv, front = cal.project(axis_point, size)
-        k = cal.scaled_k(size)
+        k = cal.k_at(size)
         check(f"optical-axis point -> principal point at {size[0]}x{size[1]}",
               front[0] and np.allclose(uv[0], [k[0, 2], k[1, 2]], atol=1e-6),
               f"{uv[0].round(2)} vs {[round(k[0,2],2), round(k[1,2],2)]}")
@@ -153,19 +153,25 @@ def main():
         cam_pts = np.stack([rng.uniform(-0.6, 0.6, 40), rng.uniform(-0.4, 0.4, 40),
                             rng.uniform(0.4, 2.0, 40)])
         pts = cal.pos_base_cam[:, None] + cal.rot_base_cam @ cam_pts
-        size = (848, 480)
-        mine, _ = cal.project(pts.T, size)
         rvec, _ = cv2.Rodrigues(cal.rot_base_cam.T)
         tvec = -cal.rot_base_cam.T @ cal.pos_base_cam
-        theirs, _ = cv2.projectPoints(pts.T, rvec, tvec,
-                                      cal.scaled_k(size), cal.dist)
-        err = np.abs(mine - theirs.reshape(-1, 2)).max()
-        check("matches cv2.projectPoints", err < 1e-6, f"max {err:.2e} px")
+        for size in [(848, 480), (480, 270)]:
+            mine, _ = cal.project(pts.T, size)
+            theirs, _ = cv2.projectPoints(pts.T, rvec, tvec,
+                                          cal.k_at(size), cal.dist)
+            err = np.abs(mine - theirs.reshape(-1, 2)).max()
+            check(f"matches cv2.projectPoints at {size[0]}x{size[1]}", err < 1e-6, f"max {err:.2e} px")
 
     behind = cal.pos_base_cam + cal.rot_base_cam @ np.array([0.0, 0.0, -1.0])
     check("a point behind the camera is flagged", not cal.project(behind, (848, 480))[1][0])
-    check("intrinsics scale with resolution",
-          np.isclose(cal.scaled_k((960, 540))[0, 0], cal.k[0, 0] * 2))
+    check("K is stored at both sizes the rig uses",
+          cal.has_size((848, 480)) and cal.has_size((480, 270))
+          and not np.allclose(cal.k_at((848, 480)), cal.k_at((480, 270))))
+    try:
+        cal.project(behind, (640, 480)); ok = False
+    except ValueError:
+        ok = True
+    check("a size with no K is an error, not a rescale", ok)
 
     print("\n=== to_obs_pixels agrees with fit_image ===")
     # Track a real marker through the real resize and compare centroids.
@@ -331,12 +337,12 @@ def main():
     # composition, and it fails loudly if the transform is applied the wrong
     # way round or against the wrong link.
     hand_eye = CameraCalibration(
-        name="wristcam", k=cal.k.copy(), dist=np.zeros(5),
+        name="wristcam", k_by_size={(480, 270): cal.k_at((480, 270))}, dist=np.zeros(5),
         # Looking down the gripper's +z, offset to one side: roughly how a
         # D405 sits on a Robotiq, and pointed so the fingers are in view.
         rot_base_cam=Rotation.from_euler("xyz", [0.0, 0.25, 0.0]).as_matrix(),
         pos_base_cam=np.array([0.05, -0.02, -0.04]),
-        calib_size=(480, 270), parent=TIP_LINK)
+        parent=TIP_LINK)
     check("a parent link other than base means a moving camera", hand_eye.moving)
     try:
         hand_eye.project(np.zeros(3), (480, 270)); ok = False
@@ -380,6 +386,8 @@ def main():
     loaded = CameraCalibration.load("wristcam", path)
     check("`frame:` is read from the calibration file",
           loaded.moving and loaded.parent == TIP_LINK, loaded.parent)
+    check("the older single-K format (k + width/height) still loads",
+          loaded.sizes == [(480, 270)] and np.isclose(loaded.k_at((480, 270))[0, 0], 250.0))
     check("a static entry still defaults to the base frame",
           not CameraCalibration.load("cam1").moving)
 

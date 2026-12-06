@@ -1,0 +1,9 @@
+{
+  "axes": "xyz",
+  "gain": 2.0,
+  "max_force": 6.0,
+  "settle_s": 0.1,
+  "max_speed": 0.008,
+  "max_error": 0.01,
+  "ff_force_z": -2.0
+}

@@ -68,7 +68,7 @@ class DifferentialIK:
         turn = np.linalg.norm(error[3:])
         if turn > self.max_lead_rad:
             error[3:] *= self.max_lead_rad / turn
-        self.lagging = lead > self.max_lead_m or turn > self.max_lead_rad
+        self.lagging = bool(lead > self.max_lead_m or turn > self.max_lead_rad)
 
         dq = damped_least_squares(self.chain.jacobian(q, self.offset),
                                   error, self.damping)
@@ -98,5 +98,5 @@ class DifferentialIK:
 
         limits = self.chain.joint_limits
         target = np.clip(q + dq, limits[:, 0], limits[:, 1])
-        self.at_joint_limit = not np.allclose(target, q + dq)
+        self.at_joint_limit = bool(not np.allclose(target, q + dq))
         return target

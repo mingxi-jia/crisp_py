@@ -151,6 +151,26 @@ class CameraHub(Node):
             return None
         return f.depth.astype(np.float32) / self.depth_scale if meters else f.depth
 
+    def stereo(self, name: str, max_age: float | None = None):
+        """IR pair + colour for stereo depth: only the direct realsense backend
+        streams IR (`ir: true` in the cameras config). None here."""
+        return None
+
+    def stereo_cameras(self) -> list[str]:
+        return []
+
+    # The recorder surface (GET /frames, /cameras/info): framesets with device
+    # frame numbers and the factory calibration exist only on the direct
+    # realsense backend. Empty here, so the server answers "not available".
+    def frameset(self, name: str, max_age: float | None = None, ir: bool = True):
+        return None
+
+    def frame_no(self, name: str):
+        return None
+
+    def info(self) -> dict:
+        return {}
+
     def ready_cameras(self) -> list[str]:
         """Cameras delivering fresh frames right now."""
         return [n for n in self.camera_names if not self.is_stale(n)]

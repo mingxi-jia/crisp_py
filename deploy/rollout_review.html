@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rollout review</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface: #fcfcfb; --page: #f9f9f7; --ink: #0b0b0b; --secondary: #52514e;
+    --muted: #898781; --grid: #e1e0d9; --baseline: #c3c2b7; --accent: #2a78d6;
+    --slot1: #2a78d6; --slot2: #eb6834; --slot3: #1baf7a; --slot4: #eda100;
+    --success: #0c8a0c; --partial: #c98500; --fail: #c42b2b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface: #1a1a19; --page: #0d0d0d; --ink: #ffffff; --secondary: #c3c2b7;
+      --muted: #898781; --grid: #2c2c2a; --baseline: #383835; --accent: #3987e5;
+      --slot1: #3987e5; --slot2: #d95926; --slot3: #199e70; --slot4: #c98500;
+      --success: #2fb32f; --partial: #d9a020; --fail: #e05050;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface: #1a1a19; --page: #0d0d0d; --ink: #ffffff; --secondary: #c3c2b7;
+    --muted: #898781; --grid: #2c2c2a; --baseline: #383835; --accent: #3987e5;
+    --slot1: #3987e5; --slot2: #d95926; --slot3: #199e70; --slot4: #c98500;
+    --success: #2fb32f; --partial: #d9a020; --fail: #e05050;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button, select, input, textarea { border: 1px solid var(--baseline); background: var(--surface); border-radius: 4px; padding: 5px 8px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .app { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: 100vh; }
+  aside { border-right: 1px solid var(--baseline); display: flex; flex-direction: column; min-height: 0; }
+  aside .head { padding: 12px 12px 8px; border-bottom: 1px solid var(--grid); }
+  aside h1 { margin: 0 0 2px; font-size: 17px; } #root { color: var(--muted); font-size: 11px; word-break: break-all; }
+  .filters { display: flex; gap: 6px; margin-top: 8px; } #filter { flex: 1; min-width: 0; }
+  #list { overflow: auto; padding: 8px 10px 20px; flex: 1; }
+  .group { margin-bottom: 12px; }
+  .group > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 6px; padding: 4px 2px; font-weight: 600; }
+  .group > summary::-webkit-details-marker { display: none; }
+  .group > summary .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .tally { color: var(--secondary); font-weight: 400; font-size: 12px; white-space: nowrap; }
+  .card { display: grid; grid-template-columns: 72px 1fr; gap: 8px; width: 100%; padding: 6px; margin: 4px 0; text-align: left; align-items: center; }
+  .card.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .row { display: flex; gap: 6px; align-items: center; } .row > input { flex: none; width: 16px; height: 16px; margin: 0; cursor: pointer; }
+  .row .card { flex: 1; min-width: 0; } .row.picked .card { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+  .group > summary input { margin: 0; cursor: pointer; }
+  .selbar { display: flex; gap: 5px; align-items: center; margin-top: 8px; flex-wrap: wrap; font-size: 12px; }
+  .selbar button { padding: 3px 7px; font-size: 12px; } #selcount { color: var(--secondary); margin-right: auto; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); } button:disabled { opacity: .45; cursor: default; }
+  #jobs { margin-top: 8px; max-height: 160px; overflow: auto; font-size: 12px; border-top: 1px solid var(--grid); padding-top: 6px; }
+  #jobs .out { color: var(--muted); word-break: break-all; margin-bottom: 4px; }
+  .job { display: grid; grid-template-columns: 1fr 70px; gap: 6px; align-items: center; margin: 2px 0; }
+  .job .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .job .pb { height: 6px; background: var(--grid); border-radius: 3px; overflow: hidden; } .job .pb i { display: block; height: 100%; background: var(--accent); }
+  .job.done .pb i { background: var(--success); } .job.error .nm { color: var(--fail); }
+  .exported { color: var(--success); font-size: 11px; }
+  .card img { width: 72px; height: 41px; object-fit: cover; background: var(--grid); border-radius: 2px; display: block; }
+  .card .l1 { display: flex; gap: 6px; align-items: center; } .card small { display: block; color: var(--secondary); margin-top: 2px; }
+  .chip { font-size: 11px; padding: 1px 6px; border-radius: 9px; color: #fff; }
+  .chip.success { background: var(--success); } .chip.partial { background: var(--partial); } .chip.fail { background: var(--fail); }
+  .chip.none { background: transparent; color: var(--muted); border: 1px dashed var(--baseline); }
+  main { min-width: 0; overflow: auto; padding: 14px 16px 40px; }
+  .topbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+  #title { margin: 0 auto 0 0; font-size: 18px; overflow-wrap: anywhere; }
+  .sub { color: var(--secondary); margin-bottom: 12px; }
+  .verdict { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .verdict button.on.success { background: var(--success); color: #fff; border-color: var(--success); }
+  .verdict button.on.partial { background: var(--partial); color: #fff; border-color: var(--partial); }
+  .verdict button.on.fail { background: var(--fail); color: #fff; border-color: var(--fail); }
+  #notes { flex: 1; min-width: 200px; height: 32px; resize: vertical; }
+  #saved { color: var(--muted); font-size: 12px; min-width: 50px; }
+  #videos { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+  #videos.focus { grid-template-columns: 1fr; } #videos.focus .cam:not(.big) { display: none; }
+  .cam label { display: flex; justify-content: space-between; color: var(--secondary); font-size: 12px; margin-bottom: 3px; }
+  .cam .stale { color: var(--fail); } video { display: block; width: 100%; background: #000; border-radius: 3px; cursor: zoom-in; }
+  #videos.focus video { cursor: zoom-out; max-height: 70vh; object-fit: contain; }
+  .transport { display: flex; gap: 8px; align-items: center; margin: 10px 0 6px; flex-wrap: wrap; }
+  #scrub { flex: 1; min-width: 200px; } #play { width: 72px; }
+  .band { display: grid; grid-template-columns: 110px 1fr; gap: 7px; align-items: center; margin-top: 3px; color: var(--secondary); font-size: 12px; }
+  .band canvas { width: 100%; height: 10px; display: block; border: 1px solid var(--baseline); background: var(--surface); }
+  #charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 10px; margin-top: 12px; }
+  .chart { background: var(--surface); border: 1px solid var(--baseline); padding: 8px; border-radius: 4px; position: relative; }
+  .chart h2 { margin: 0 0 4px; font-size: 13px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .chart h2 .val { color: var(--secondary); font-weight: 400; }
+  .key { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 3px; }
+  svg { display: block; width: 100%; height: 160px; touch-action: none; cursor: crosshair; }
+  .gridl { stroke: var(--grid); } .axis { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .line { fill: none; stroke-width: 1.6; } .xh { stroke: var(--ink); opacity: .7; }
+  table.meta { width: 100%; border-collapse: collapse; margin-top: 14px; background: var(--surface); }
+  table.meta th, table.meta td { padding: 4px 8px; border: 1px solid var(--grid); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  table.meta th { color: var(--secondary); width: 170px; font-weight: 500; }
+  details.raw { margin-top: 10px; } details.raw pre { background: var(--surface); border: 1px solid var(--grid); padding: 8px; overflow: auto; max-height: 420px; font-size: 12px; }
+  #empty { color: var(--secondary); line-height: 1.6; } kbd { border: 1px solid var(--baseline); border-radius: 3px; padding: 0 4px; font-size: 12px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) { .app { grid-template-columns: 1fr; height: auto; } aside { max-height: 45vh; border-right: 0; border-bottom: 1px solid var(--baseline); } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="head">
+      <h1>Rollout review</h1><div id="root"></div>
+      <div class="filters">
+        <input id="filter" type="search" placeholder="Filter title / notes">
+        <select id="ofilter" title="Outcome filter"><option value="">All</option><option value="none">Untagged</option><option value="success">Success</option><option value="partial">Partial</option><option value="fail">Fail</option></select>
+        <button id="refresh" title="Rescan rollouts folder">↻</button>
+      </div>
+      <div class="selbar">
+        <span id="selcount">0 selected</span>
+        <button id="selvis" title="Select every rollout the filters show">Select shown</button>
+        <button id="selclear">Clear</button>
+        <button id="export" class="primary" disabled title="Bake 3 views + progress + gripper bars into one MP4 each">Export</button>
+      </div>
+      <div id="jobs" hidden></div>
+    </div>
+    <div id="list"></div>
+  </aside>
+  <main>
+    <div class="topbar">
+      <h1 id="title">Choose a rollout</h1>
+      <button id="prev" title="Previous rollout ([)">◀</button><button id="next" title="Next rollout (])">▶</button>
+      <button id="theme" type="button">Theme</button>
+    </div>
+    <div id="empty">
+      Pick a rollout on the left. Shortcuts: <kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> one frame (<kbd>Shift</kbd> ten) ·
+      <kbd>[</kbd>/<kbd>]</kbd> previous/next rollout · <kbd>1</kbd> success <kbd>2</kbd> partial <kbd>3</kbd> fail <kbd>0</kbd> clear ·
+      <kbd>F</kbd> or click a video to enlarge it.
+    </div>
+    <section id="view" hidden>
+      <div class="sub mono" id="sub"></div>
+      <div class="verdict">
+        <button class="success" data-o="success">✓ Success <kbd>1</kbd></button>
+        <button class="partial" data-o="partial">~ Partial <kbd>2</kbd></button>
+        <button class="fail" data-o="fail">✗ Fail <kbd>3</kbd></button>
+        <textarea id="notes" placeholder="Notes (saved to rollout.json on blur)"></textarea>
+        <span id="saved"></span>
+      </div>
+      <div id="videos"></div>
+      <div class="transport">
+        <button id="play">▶ Play</button>
+        <input id="scrub" type="range" min="0" value="0">
+        <span class="mono" id="time"></span>
+        <label>Speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option></select>×</label>
+      </div>
+      <div id="bands"></div>
+      <div id="charts"></div>
+      <table class="meta"><tbody id="meta"></tbody></table>
+      <details class="raw"><summary>Raw rollout.json</summary><pre id="raw"></pre></details>
+    </section>
+  </main>
+</div>
+<script>
+(() => {
+  const root = document.documentElement, $ = s => document.querySelector(s);
+  const el = (tag, props = {}, text) => { const n = document.createElement(tag); Object.assign(n, props); if (text !== undefined) n.textContent = text; return n; };
+  const svgNS = "http:" + "//www.w3.org/2000/svg";
+  const sv = (tag, attrs = {}, text) => { const n = document.createElementNS(svgNS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text !== undefined) n.textContent = text; return n; };
+  const css = v => getComputedStyle(root).getPropertyValue(v).trim();
+  const fmt = (v, d = 3) => v == null || !Number.isFinite(v) ? "—" : Number(v).toFixed(d);
+  const enc = encodeURIComponent;
+
+  let index = [], order = [], cur = null, cursor = 0, nFrames = 0, fps = 15, videos = [], gen = 0;
+
+  // ---------- list ----------
+  async function loadIndex() {
+    const r = await fetch("/api/rollouts"); const d = await r.json();
+    index = d.rollouts; $("#root").textContent = d.root; renderList();
+  }
+  function renderList() {
+    const term = $("#filter").value.toLowerCase(), of = $("#ofilter").value;
+    const groups = new Map();
+    for (const it of index) {
+      if (term && !`${it.id} ${it.title} ${it.notes}`.toLowerCase().includes(term)) continue;
+      if (of && (of === "none" ? it.outcome : it.outcome !== of)) continue;
+      if (!groups.has(it.title)) groups.set(it.title, []);
+      groups.get(it.title).push(it);
+    }
+    const open = new Set([...document.querySelectorAll("#list details[open]")].map(d => d.dataset.title));
+    const firstRender = !$("#list").children.length;
+    order = [];
+    const host = $("#list"); host.replaceChildren();
+    if (!groups.size) host.append(el("p", {className: "tally"}, index.length ? "No rollouts match." : "No rollouts with a rollout.json yet."));
+    for (const [title, items] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+      items.sort((a, b) => a.id.localeCompare(b.id));
+      const all = index.filter(i => i.title === title), tagged = all.filter(i => i.outcome);
+      const s = all.filter(i => i.outcome === "success").length, p = all.filter(i => i.outcome === "partial").length;
+      const det = el("details", {className: "group"}); det.dataset.title = title;
+      det.open = firstRender || open.has(title) || (cur && cur.id.replace(/_\d+$/, "") === title) || !!term;
+      const sum = el("summary"); sum.title = title;
+      const gbox = el("input", {type: "checkbox", title: "Select this group"});
+      gbox.checked = items.every(i => picked.has(i.id)); gbox.indeterminate = !gbox.checked && items.some(i => picked.has(i.id));
+      gbox.onclick = e => { e.stopPropagation(); items.forEach(i => gbox.checked ? picked.add(i.id) : picked.delete(i.id)); renderList(); };
+      sum.append(gbox, el("span", {className: "name"}, title));
+      sum.append(el("span", {className: "tally"}, tagged.length ? `${s}✓ ${p}~ / ${tagged.length} tagged · ${all.length}` : `${all.length}`));
+      det.append(sum);
+      for (const it of items) { order.push(it.id); det.append(card(it)); }
+      host.append(det);
+    }
+    renderSel();
+  }
+  function card(it) {
+    const b = el("button", {className: "card" + (cur && cur.id === it.id ? " selected" : "")});
+    b.dataset.id = it.id;
+    b.append(el("img", {src: `/thumb/${enc(it.id)}.jpg`, alt: "", loading: "lazy"}));
+    const info = el("span"), l1 = el("span", {className: "l1"});
+    l1.append(el("strong", {className: "mono"}, "#" + (it.id.match(/_(\d+)$/) || [, it.id])[1]));
+    l1.append(el("span", {className: "chip " + (it.outcome || "none")}, it.outcome || "untagged"));
+    info.append(l1, el("small", {className: "mono"}, `${it.start.slice(5, 16)} · ${it.seconds.toFixed(1)} s`));
+    if (it.notes) info.append(el("small", {title: it.notes}, it.notes.length > 38 ? it.notes.slice(0, 38) + "…" : it.notes));
+    if (it.video_error) info.append(el("small", {className: "stale", style: "color:var(--fail)"}, "video error"));
+    const job = jobs[it.id];
+    if (job && job.state === "running") l1.append(el("span", {className: "exported", style: "color:var(--accent)"}, "exporting"));
+    else if (existing.has(it.id) || (job && job.state === "done")) l1.append(el("span", {className: "exported", title: `${outDir}/${it.id}.mp4`}, "exported"));
+    b.append(info); b.onclick = () => load(it.id);
+    const row = el("div", {className: "row" + (picked.has(it.id) ? " picked" : "")});
+    const box = el("input", {type: "checkbox", checked: picked.has(it.id), title: "Select for export"});
+    box.onchange = () => { box.checked ? picked.add(it.id) : picked.delete(it.id); renderList(); };
+    row.append(box, b); return row;
+  }
+
+  // ---------- batch export ----------
+  const picked = new Set(); let jobs = {}, outDir = "", existing = new Set(), polling = 0;
+  function renderSel() {
+    $("#selcount").textContent = `${picked.size} selected`; $("#export").disabled = !picked.size;
+  }
+  function renderJobs() {
+    const host = $("#jobs"), ids = Object.keys(jobs); host.hidden = !ids.length; if (!ids.length) return;
+    const busy = ids.filter(i => /queued|running/.test(jobs[i].state)).length;
+    host.replaceChildren(el("div", {className: "out"}, `${busy ? `exporting ${busy}… ` : "done → "}${outDir}`));
+    for (const id of ids.sort()) {
+      const j = jobs[id], row = el("div", {className: "job " + j.state});
+      row.append(el("span", {className: "nm", title: j.error || j.path || id}, (j.state === "error" ? "✗ " : j.state === "done" ? "✓ " : "") + id));
+      const pb = el("div", {className: "pb"}), bar = el("i"); bar.style.width = `${Math.round(100 * j.progress)}%`; pb.append(bar); row.append(pb);
+      host.append(row);
+    }
+  }
+  async function pollJobs() {
+    const d = await (await fetch("/api/export")).json(); const wasBusy = polling;
+    jobs = d.jobs; outDir = d.out_dir; const had = existing.size; existing = new Set(d.existing); renderJobs(); if (!wasBusy && had !== existing.size) renderList();
+    const busy = Object.values(jobs).some(j => /queued|running/.test(j.state));
+    clearTimeout(polling); polling = busy ? setTimeout(pollJobs, 700) : 0;
+    if (wasBusy && !busy) renderList();
+  }
+  async function startExport() {
+    if (!picked.size) return;
+    const r = await fetch("/api/export", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ids: [...picked]})});
+    if (!r.ok) { $("#jobs").hidden = false; $("#jobs").textContent = "export request failed"; return; }
+    picked.clear(); renderList(); pollJobs();
+  }
+
+  // ---------- rollout ----------
+  async function load(id) {
+    const r = await fetch(`/api/rollout/${enc(id)}`); if (!r.ok) return;
+    cur = await r.json(); const m = cur.meta;
+    fps = Number(m.fps) || 15; nFrames = m.n_frames || (cur.frames.t || []).length || 0; cursor = 0;
+    $("#empty").hidden = true; $("#view").hidden = false;
+    $("#title").textContent = id.replace(/_\d+$/, "");
+    $("#sub").textContent = `${id} · ${m.start || ""} · ${fmt(m.video_seconds, 1)} s · ${nFrames} frames @ ${fps} Hz · ${m.status || ""}`;
+    $("#notes").value = (m.review || {}).notes || ""; $("#saved").textContent = "";
+    paintVerdict(); $("#scrub").max = Math.max(0, nFrames - 1);
+    renderVideos(); renderMeta(); $("#charts").replaceChildren(); setCursor(0, true);
+    renderList();
+    const c = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`); if (c) c.scrollIntoView({block: "nearest"});
+    history.replaceState(null, "", "#" + enc(id));
+  }
+  function step(d) { if (!order.length) return; const i = cur ? order.indexOf(cur.id) : -1; const j = Math.max(0, Math.min(order.length - 1, i + d)); if (order[j] && (!cur || order[j] !== cur.id)) load(order[j]); }
+
+  // ---------- videos ----------
+  function renderVideos() {
+    gen++; const host = $("#videos"); host.replaceChildren(); host.classList.remove("focus"); videos = [];
+    const stale = (cur.meta.stale_frames || {});
+    cur.cameras.forEach((name, i) => {
+      const w = el("div", {className: "cam"}), lab = el("label");
+      lab.append(el("span", {}, name)); if (stale[name]) lab.append(el("span", {className: "stale"}, `${stale[name]} stale`));
+      const v = el("video", {preload: "auto", muted: true, playsInline: true});
+      v.src = `/video/${enc(cur.id)}/${enc(name)}.mp4`; v.playbackRate = Number($("#speed").value);
+      v.onclick = () => toggleFocus(w);
+      v.addEventListener("loadedmetadata", () => { v.currentTime = cursor / fps; });
+      if (i === 0) { v.onplay = () => { $("#play").textContent = "❚❚ Pause"; videos.slice(1).forEach(o => o.play().catch(() => {})); };
+                     v.onpause = () => { $("#play").textContent = "▶ Play"; videos.slice(1).forEach(o => o.pause()); };
+                     v.onended = v.onpause; }
+      w.append(lab, v); host.append(w); videos.push(v);
+    });
+    $("#play").textContent = "▶ Play";
+    if (videos[0]) bindMaster(videos[0], gen);
+  }
+  function toggleFocus(w) {
+    const host = $("#videos"); const was = w.classList.contains("big");
+    host.querySelectorAll(".cam").forEach(c => c.classList.remove("big"));
+    if (was && host.classList.contains("focus")) host.classList.remove("focus"); else { w.classList.add("big"); host.classList.add("focus"); }
+  }
+  function bindMaster(master, g) {
+    const tick = () => {
+      if (g !== gen) return;
+      if (!master.paused) {
+        setCursor(Math.round(master.currentTime * fps));
+        videos.slice(1).forEach(v => { if (Math.abs(v.currentTime - master.currentTime) > 1.5 / fps) v.currentTime = master.currentTime; });
+      }
+      master.requestVideoFrameCallback ? master.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
+    };
+    master.requestVideoFrameCallback ? master.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
+  }
+  function togglePlay() { const v = videos[0]; if (!v) return; if (v.paused) { if (v.ended || cursor >= nFrames - 1) setCursor(0, true); v.play().catch(() => {}); } else v.pause(); }
+  function setCursor(f, seek = false) {
+    if (!cur) return; cursor = Math.max(0, Math.min(nFrames - 1, Math.round(f)));
+    $("#scrub").value = cursor;
+    const t = cur.frames.t, t0 = t && t.length ? t[0] : 0;
+    $("#time").textContent = `frame ${cursor} / ${nFrames - 1} · ${fmt(cursor / fps, 2)} s` + (t ? ` · wall +${fmt(t[cursor] - t0, 2)} s` : "");
+    if (seek) videos.forEach(v => { if (v.readyState > 0) { if (!videos[0].paused) videos[0].pause(); v.currentTime = (cursor + 0.01) / fps; } });
+    renderBands(); renderCharts();
+  }
+
+  // ---------- bands & charts ----------
+  function renderBands() {
+    const host = $("#bands"), fr = cur.frames;
+    if (!host.children.length || host.dataset.id !== cur.id) {
+      host.replaceChildren(); host.dataset.id = cur.id;
+      const rows = [];
+      if (fr.gripper) rows.push(["gripper closed", fr.gripper.map(g => g != null && g > 0.5), css("--slot2")]);
+      (fr.cameras || []).forEach((c, j) => { if (fr.stale) rows.push([`${c} stale`, fr.stale.map(r => r[j]), css("--fail")]); });
+      for (const [label, vals, col] of rows) {
+        const row = el("div", {className: "band"}), cv = el("canvas");
+        row.append(el("span", {}, label), cv); host.append(row); cv._vals = vals; cv._col = col;
+        cv.onpointerdown = e => { const s = x => setCursor((x - cv.getBoundingClientRect().left) / cv.clientWidth * (nFrames - 1), true); s(e.clientX); cv.setPointerCapture(e.pointerId); cv.onpointermove = ev => s(ev.clientX); cv.onpointerup = () => cv.onpointermove = null; };
+      }
+    }
+    host.querySelectorAll("canvas").forEach(cv => {
+      const W = cv.width = Math.max(100, cv.clientWidth), H = cv.height = 10, ctx = cv.getContext("2d"), n = cv._vals.length;
+      ctx.clearRect(0, 0, W, H); ctx.fillStyle = cv._col;
+      cv._vals.forEach((v, i) => { if (v) ctx.fillRect(Math.floor(i * W / n), 0, Math.ceil(W / n) + 0.5, H); });
+      ctx.fillStyle = css("--ink"); ctx.fillRect(Math.round(cursor * (W - 1) / Math.max(1, nFrames - 1)), 0, 1.5, H);
+    });
+  }
+  const chartSpecs = [
+    ["TCP position", "m", fr => fr.tcp_pos, ["x", "y", "z"]],
+    ["Gripper (1 = closed)", "", fr => fr.gripper && fr.gripper.map(g => [g]), ["gripper"]],
+    ["TCP orientation (quat xyzw)", "", fr => fr.tcp_quat_xyzw, ["qx", "qy", "qz", "qw"]],
+  ];
+  function renderCharts() {
+    const host = $("#charts");
+    if (!host.children.length) {
+      for (const spec of chartSpecs) {
+        const rows = spec[2](cur.frames); if (!rows || !rows.length) continue;
+        const w = el("section", {className: "chart"}), h = el("h2", {}, spec[1] ? `${spec[0]} [${spec[1]}]` : spec[0]);
+        h.append(el("span", {className: "val mono"})); const s = document.createElementNS(svgNS, "svg");
+        w.append(h, s); w._spec = spec; w._rows = rows; host.append(w);
+      }
+    }
+    [...host.children].forEach(draw);
+  }
+  function draw(w) {
+    const svg = w.querySelector("svg"), rows = w._rows, names = w._spec[3], n = rows.length;
+    const W = Math.max(260, svg.clientWidth), H = 160, L = 46, R = 10, T = 8, B = 20;
+    if (!svg._W || svg._W !== W || svg._id !== cur.id || svg._theme !== root.dataset.theme) {
+      svg._W = W; svg._id = cur.id; svg._theme = root.dataset.theme;
+      let lo = Infinity, hi = -Infinity;
+      for (const r of rows) for (const v of r) if (v != null && Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (!Number.isFinite(lo)) { lo = 0; hi = 1; } if (lo === hi) { lo -= .5; hi += .5; } const pad = (hi - lo) * .06; lo -= pad; hi += pad;
+      const x = i => L + (n < 2 ? 0 : i * (W - L - R) / (n - 1)), y = v => T + (hi - v) * (H - T - B) / (hi - lo);
+      svg._x = x; svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.replaceChildren();
+      for (let k = 0; k <= 4; k++) { const yy = T + k * (H - T - B) / 4; svg.append(sv("line", {x1: L, y1: yy, x2: W - R, y2: yy, class: "gridl"}), sv("text", {x: L - 4, y: yy + 3, "text-anchor": "end", class: "axis"}, fmt(hi - k * (hi - lo) / 4, 2))); }
+      [0, .5, 1].forEach(f => svg.append(sv("text", {x: L + f * (W - L - R), y: H - 5, "text-anchor": f ? (f === 1 ? "end" : "middle") : "start", class: "axis"}, fmt(f * (n - 1) / fps, 1) + " s")));
+      names.forEach((_, j) => { let d = "", on = false; rows.forEach((r, i) => { const v = r[j]; if (v == null || !Number.isFinite(v)) { on = false; return; } d += (on ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1); on = true; }); svg.append(sv("path", {d, class: "line", stroke: css(`--slot${j + 1}`)})); });
+      svg._xh = sv("line", {y1: T, y2: H - B, class: "xh"}); svg.append(svg._xh);
+      const seek = e => { const r = svg.getBoundingClientRect(); setCursor((e.clientX - r.left - L * r.width / W) / ((W - L - R) * r.width / W) * (n - 1), true); };
+      svg.onpointerdown = e => { svg.setPointerCapture(e.pointerId); seek(e); svg.onpointermove = seek; };
+      svg.onpointerup = () => svg.onpointermove = null;
+    }
+    const cx = svg._x(cursor); svg._xh.setAttribute("x1", cx); svg._xh.setAttribute("x2", cx);
+    const val = w.querySelector(".val"); val.replaceChildren();
+    names.forEach((nm, j) => { const k = el("span", {className: "key"}); k.style.background = css(`--slot${j + 1}`); val.append(k, `${nm} ${fmt((rows[cursor] || [])[j])}  `); });
+  }
+
+  // ---------- metadata ----------
+  function renderMeta() {
+    const m = cur.meta, s = m.server || {}, body = $("#meta"); body.replaceChildren();
+    const rows = [
+      ["status", m.status], ["relabelled from", m.relabel && m.relabel.original_title], ["start", m.start], ["video / wall", `${fmt(m.video_seconds, 1)} s / ${fmt(m.wall_seconds, 1)} s`],
+      ["ticks / inferences", `${m.ticks ?? "—"} / ${m.inferences ?? "—"}`], ["rate / exec_steps / speed", `${m.rate_hz} Hz / ${m.exec_steps} / ${m.speed_scale}`],
+      ["late frames", m.late_frames], ["stale frames", JSON.stringify(m.stale_frames || {})], ["dropped cameras", (m.dropped_cameras || []).join(", ") || "none"],
+      ["policy", [s.policy, s.target].filter(Boolean).join(" · ")], ["checkpoint", m.checkpoint], ["config", m.config], ["task", m.task],
+      ["obs / action / horizon", s.n_obs_steps != null ? `${s.n_obs_steps} / ${s.n_action_steps} / ${s.horizon}` : null],
+      ["vla space / frame", [s.vla_space, s.projection, s.action_frame].filter(Boolean).join(" · ")],
+      ["table_z", m.table_z], ["dry run", m.dry_run], ["video error", m.video_error], ["run_out", m.run_out],
+    ];
+    for (const [k, v] of rows) { if (v == null || v === "") continue; const tr = el("tr"); tr.append(el("th", {}, k), el("td", {className: "mono"}, String(v))); body.append(tr); }
+    $("#raw").textContent = JSON.stringify(m, null, 2);
+  }
+
+  // ---------- review ----------
+  function paintVerdict() { const o = (cur.meta.review || {}).outcome; document.querySelectorAll(".verdict button").forEach(b => b.classList.toggle("on", b.dataset.o === o)); }
+  async function saveReview(outcome) {
+    if (!cur) return; const rev = cur.meta.review || {};
+    const body = {outcome: outcome === undefined ? (rev.outcome ?? null) : outcome, notes: $("#notes").value};
+    if (body.outcome === (rev.outcome ?? null) && body.notes === (rev.notes || "")) return;
+    const r = await fetch(`/api/rollout/${enc(cur.id)}/review`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    if (!r.ok) { $("#saved").textContent = "save failed"; return; }
+    cur.meta.review = await r.json(); paintVerdict(); $("#saved").textContent = "saved";
+    const it = index.find(i => i.id === cur.id); if (it) { it.outcome = cur.meta.review.outcome; it.notes = cur.meta.review.notes; }
+    renderList(); $("#raw").textContent = JSON.stringify(cur.meta, null, 2);
+  }
+  document.querySelectorAll(".verdict button").forEach(b => b.onclick = () => saveReview((cur.meta.review || {}).outcome === b.dataset.o ? null : b.dataset.o));
+  $("#notes").onblur = () => saveReview();
+
+  // ---------- wiring ----------
+  $("#filter").oninput = renderList; $("#ofilter").onchange = renderList; $("#refresh").onclick = loadIndex;
+  $("#export").onclick = startExport; $("#selclear").onclick = () => { picked.clear(); renderList(); };
+  $("#selvis").onclick = () => { document.querySelectorAll("#list .row").forEach(r => picked.add(r.querySelector(".card").dataset.id)); renderList(); };
+  pollJobs().catch(() => {});
+  $("#scrub").oninput = e => setCursor(+e.target.value, true);
+  $("#play").onclick = togglePlay; $("#prev").onclick = () => step(-1); $("#next").onclick = () => step(1);
+  $("#speed").onchange = e => videos.forEach(v => v.playbackRate = +e.target.value);
+  $("#theme").onclick = () => { const dark = root.dataset.theme ? root.dataset.theme !== "dark" : !matchMedia("(prefers-color-scheme: dark)").matches; root.dataset.theme = dark ? "dark" : "light"; if (cur) { $("#bands").replaceChildren(); setCursor(cursor); } };
+  document.addEventListener("keydown", e => {
+    if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) { if (e.key === "Escape") e.target.blur(); return; }
+    if (e.key === "[") return step(-1); if (e.key === "]") return step(1);
+    if (!cur) return;
+    if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setCursor(cursor + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 10 : 1), true); }
+    else if ("0123".includes(e.key) && e.key.length === 1) saveReview([null, "success", "partial", "fail"][+e.key]);
+    else if (e.key.toLowerCase() === "f") { const host = $("#videos"); const big = host.querySelector(".big") || host.querySelector(".cam"); if (big) toggleFocus(big); }
+  });
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => cur && setCursor(cursor), 100); });
+  loadIndex().then(() => { const h = decodeURIComponent(location.hash.slice(1)); if (h && index.some(i => i.id === h)) load(h); })
+             .catch(() => { $("#empty").textContent = "Could not load the rollout index."; });
+})();
+</script>
+</body>
+</html>

@@ -36,3 +36,10 @@ third_party/*
 
 # hand-eye calibration sessions (images + poses), written by scripts/calibrate_handeye.py
 calibration/
+
+# rollout videos (deploy/rollout_video.py)
+rollouts/
+export/
+episodes/
+logs/
+config/policy_deploy

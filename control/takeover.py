@@ -132,17 +132,17 @@ class SpacemouseTakeover:
 
     def status(self) -> dict:
         return {
-            "active": self.active,
+            "active": bool(self.active),
             "error": self._error,
             "frame": self.frame,
             "speed": self.speed,
-            "ticks": self._ticks,
+            "ticks": int(self._ticks),
             "seconds": (None if self._started_at is None or not self.active
                         else round(time.time() - self._started_at, 1)),
             # The arm is not keeping up with the stick -- a joint limit, a
             # singularity, or simply asking for more than max_step_rad.
-            "lagging": self._ik.lagging,
-            "at_joint_limit": self._ik.at_joint_limit,
+            "lagging": bool(self._ik.lagging),
+            "at_joint_limit": bool(self._ik.at_joint_limit),
             "max_step_rad": self.max_step_rad,
         }
 

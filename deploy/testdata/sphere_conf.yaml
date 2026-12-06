@@ -1,0 +1,46 @@
+# Test fixture for deploy/test_*.py: a two-side-camera sphere client config (cam1 + agentview + inhand).
+# Not a deploy config -- it was config/policy_deploy/sphere.yaml, whose policy was trained on sensor depth.
+
+# Deployment settings for the egoNPC sphere policy (deploy/deploy_sphere.py,
+# deploy/sphere_policy_server.py). Paths are relative to the repo root.
+
+checkpoint: third_party/egoNPC/outputs/policy_deploy/party_host_sphere_1102_test/latest.ckpt
+task: party_host       # must match the checkpoint; the client refuses a server running another task
+
+# Side camera slots, in training order (party_host_prep.py --cams cam1 cam3).
+# Each entry: the robot-server camera name -> the calibration entry.
+side_cameras:
+  - {name: cam1, calibration: cam1}
+  - {name: agentview, calibration: cam3}
+wrist_camera: {name: inhand, calibration: cam4}
+
+# Depth beyond this distance from the camera is dropped (prep --max-depth).
+max_depth_m: 1.5
+
+# W = base frame moved down by table_z. Training estimated it per episode from
+# the side cameras' depth and the checkpoint does not carry it, so the deploy
+# estimates it the same way at startup. Set a number here to pin it (e.g. the
+# median of the shard json's per-episode table_z values) -- the estimate is
+# then only checked against it.
+table_z: null
+# Startup refuses a table_z farther than this from 0 (this rig's base sits on
+# the table, so it should be within a couple of centimetres), or a cam1 /
+# cam3 disagreement larger than table_z_cam_tol.
+table_z_max_abs: 0.05
+table_z_cam_tol: 0.015
+
+# Timing. One training tick = one kept recorded frame, median 133 ms.
+rate_hz: 7.5
+exec_steps: 7          # steps of each chunk executed; action[0] is the current pose and is skipped
+servo_hz: 50.0         # interpolated sub-steps between ticks
+
+# Safety (applied to the commanded TCP, in the robot base frame).
+speed_scale: 1.0       # <1 shrinks every step toward the previous target
+max_step_m: 0.03       # per tick; a cap, not a typical step (check the dry-run's printed step sizes)
+max_step_rad: 0.15
+max_chunk_jump_m: 0.30 # a chunk whose first waypoint is farther than this from the arm is refused
+# Fingertip workspace box, base frame [m] (control/kinematics.py EEF_BOUNDS).
+workspace:
+  x: [0.25, 0.85]
+  y: [-0.45, 0.45]
+  z: [-0.005, 0.61]

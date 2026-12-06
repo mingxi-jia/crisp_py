@@ -77,12 +77,15 @@ def main():
           + (f"unresolved: {suspects}" if suspects else "no unresolved names"))
     ok &= not suspects
 
-    print("\n=== every impedance profile file exists ===")
-    root = SRC.parent.parent
-    for key, rel in rs.RobotServer.IMPEDANCE_CONFIGS.items():
-        exists = (root / rel).exists()
-        print(f"  {'PASS' if exists else 'FAIL'}  {key[0]}/{key[1]} -> {rel}")
-        ok &= exists
+    print("\n=== every controller in config/controllers.yaml loads ===")
+    from control.controllers import ControllerError, available, load_controller
+    for name in available():
+        try:
+            c = load_controller(name)
+            print(f"  PASS  {name} -> {c.space}  {c.file}")
+        except ControllerError as e:
+            print(f"  FAIL  {name}: {e}")
+            ok = False
 
     print("\n" + ("SERVER WIRING OK" if ok else "FAILURES ABOVE"))
     raise SystemExit(0 if ok else 1)

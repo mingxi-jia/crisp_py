@@ -1,0 +1,68 @@
+# Controller "correction": ./scripts/start_all.sh --controller correction
+# For on-policy human corrections in the style of Compliant Residual DAgger
+# (Xu, Hou et al., IJRR 2026, Sec. 3.1): the policy keeps streaming targets
+# while a person pushes the arm, and the push shows up as a delta on top of
+# the policy action instead of a takeover.
+#
+# Copy of policy_cartesian_impedance.yaml with ONE change: error_clip. The
+# gains (k, d) are the measured, dead-time-limited ones from that file, so
+# tracking and stability are unchanged for small errors.
+#
+# HOW IT WORKS. The restoring force is k * clip(error). Below the clip the arm
+# is a spring (deflection = F / k); past it the force SATURATES, so a person
+# who pushes harder than the cap drags the arm freely, opposed only by the cap
+# plus damping. The paper caps it at 20 N / 8 Nm; policy_cartesian_impedance
+# caps at ~120 N, which no one can comfortably override.
+#
+#   cap = k * clip            translation       rotation
+#   policy (old)              120 / 79 / 72 N   15 Nm
+#   correction (this file)     20 / 20 / 20 N    8 Nm
+#
+# Axes are the EE frame (use_local_jacobian: true). Pointing down at home,
+# EE x = world x, EE y = -world y, EE z = -world z.
+#
+# COST: the arm can never push harder than 20 N either. Fast moves that need
+# more than 20 N to keep up, or contacts that need more force, will lag or
+# stall. That is the trade the paper makes (the residual policy supplies
+# contact force through target_wrench instead).
+#
+# Simulate: python scripts/sim_impedance.py config/control/correction_cartesian_impedance.yaml \
+#             config/control/policy_cartesian_impedance.yaml --force 30 --duration 1
+
+limit_error: true
+limit_torques: true
+
+max_delta_tau: 0.5
+
+nullspace.stiffness: 5.0
+
+stop_commands: false
+
+task.k_pos_x: 850.0
+task.k_pos_y: 550.0
+task.k_pos_z: 500.0
+task.k_rot_x: 60.0
+task.k_rot_y: 60.0
+task.k_rot_z: 60.0
+
+task.d_pos_x: 65.0
+task.d_pos_y: 65.0
+task.d_pos_z: 65.0
+task.d_rot_x: 10.0
+task.d_rot_y: 10.0
+task.d_rot_z: 10.0
+
+# cap / k: 20/850, 20/550, 20/500 m and 8/60 rad
+task.error_clip.x: 0.0055
+task.error_clip.y: 0.0091
+task.error_clip.z: 0.01
+task.error_clip.rx: 0.25
+task.error_clip.ry: 0.25
+task.error_clip.rz: 0.25
+
+use_coriolis_compensation: true
+use_friction: true
+use_gravity_compensation: false
+use_local_jacobian: true
+use_operational_space: false
+use_sim_time: false

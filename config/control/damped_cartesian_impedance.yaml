@@ -22,8 +22,8 @@
 #
 # Try it live and back out if the arm buzzes: too much damping on a
 # discrete-time controller excites chatter near the control rate.
-#     python -m control.robot_server --compliance damped ...
-# (needs the ("cartesian","damped") entry added to RobotServer.IMPEDANCE_CONFIGS)
+#     python -m control.robot_server --controller damped ...
+# (registered as `damped` in config/controllers.yaml)
 
 limit_error: true
 limit_torques: true

@@ -238,6 +238,15 @@ class Overlay:
         frame_size = (policy.last_frame_shapes or {}).get(self.role)
         if q0 is None or chunk is None or frame_size is None:
             return None
+        if not self.calibration.has_size(frame_size):
+            # Startup already said so (deploy_pi05); say it once more here in
+            # case the stream size changed mid-run, then stop drawing.
+            if not getattr(self, "_warned_size", False):
+                self._warned_size = True
+                have = ", ".join(f"{w}x{h}" for w, h in self.calibration.sizes)
+                print(f"  overlay: {self.role} {self.camera} is {frame_size[0]}x{frame_size[1]} "
+                      f"but {self.calibration_key!r} has intrinsics only for {have}; not drawn")
+            return None
         q0 = np.asarray(q0, dtype=np.float64).ravel()[:7]
 
         # The path is rolled out from the joints the *request* carried, not
@@ -305,7 +314,6 @@ class Overlay:
             "gripper": grip.tolist(),
             "horizon": int(policy.open_loop_horizon),
             "cursor": int(max(0, min(policy._chunk_index, len(chunk)))),
-            "aspect_mismatch": round(self.calibration.aspect_mismatch(frame_size), 4),
             "n_samples": 0 if not samples_raw else len(samples_raw),
             # How far apart the sampled plans have drifted by the end of the
             # part that will actually be executed. This is the policy's own

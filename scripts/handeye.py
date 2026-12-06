@@ -368,24 +368,60 @@ def solve(samples, image_size, fixed_k=None, fixed_dist=None,
 
 def yaml_block(result: HandEyeResult, name: str = "cam4",
                frame: str = "fr3_hand_tcp") -> str:
-    """The result as an entry for config/camera_info.yaml, ready to paste."""
-    k = result.k.ravel()
-    lines = [
-        f"# Hand-eye calibration: {result.n_samples} views, "
-        f"{result.reprojection_rms:.2f} px reprojection, "
-        f"target stationary to {result.spread_mm:.1f} mm / {result.spread_deg:.2f} deg.",
-        f"{name}:",
-        f"  height: {result.image_size[1]}",
-        f"  width: {result.image_size[0]}",
-        f"  frame: {frame}          # rides this link; t/q are relative to it",
-        f"  distortion_model: plumb_bob",
-        "  d:",
-    ]
-    lines += [f"    - {v!r}" for v in result.dist.tolist()]
-    lines.append("  k:")
-    lines += [f"    - {v!r}" for v in k.tolist()]
-    lines.append("  t:")
-    lines += [f"    - {v!r}" for v in result.position.tolist()]
-    lines.append("  q:")
-    lines += [f"    - {v!r}" for v in result.quat_xyzw.tolist()]
+    """The result as an entry for config/camera_info.yaml, ready to paste.
+
+    It carries K for the one size the solve ran at. calibrate_handeye --write
+    merges it into the existing entry instead, keeping K for other sizes.
+    """
+    return render_entry(name, entry_fields(result, frame), [hand_eye_header(result)])
+
+
+def hand_eye_header(result: HandEyeResult) -> str:
+    return (f"# Hand-eye calibration: {result.n_samples} views, "
+            f"{result.reprojection_rms:.2f} px reprojection, "
+            f"target stationary to {result.spread_mm:.1f} mm / {result.spread_deg:.2f} deg.")
+
+
+def entry_fields(result: HandEyeResult, frame: str = "fr3_hand_tcp") -> dict:
+    """The solve as camera_info.yaml fields (k as {(w, h): K})."""
+    return {
+        "frame": frame,
+        "distortion_model": "plumb_bob",
+        "d": [float(v) for v in np.asarray(result.dist).ravel()],
+        "k": {tuple(int(v) for v in result.image_size): np.asarray(result.k, dtype=np.float64)},
+        "t": [float(v) for v in result.position],
+        "q": [float(v) for v in result.quat_xyzw],
+    }
+
+
+# The order fields are written in; anything else an entry carries follows.
+_ENTRY_ORDER = ("frame", "distortion_model", "d", "k", "t", "q")
+
+
+def render_entry(name: str, fields: dict, header: list = ()) -> str:
+    """One config/camera_info.yaml entry as text, in the per-size k format.
+
+    `fields["k"]` is {(width, height): 3x3 K}; it is written as
+    `k: {WxH: [9 floats]}`, largest size first. Legacy width/height keys are
+    dropped -- the size lives in the k keys now.
+    """
+    def floats(values):
+        return "[" + ", ".join(repr(float(v)) for v in np.asarray(values).ravel()) + "]"
+
+    lines = list(header) + [f"{name}:"]
+    keys = [k for k in _ENTRY_ORDER if k in fields]
+    keys += [k for k in fields if k not in _ENTRY_ORDER and k not in ("width", "height")]
+    for key in keys:
+        value = fields[key]
+        if key == "k":
+            lines.append("  k:")
+            for (w, h) in sorted(value, key=lambda s: (-s[0] * s[1], s)):
+                lines.append(f"    {w}x{h}: {floats(value[(w, h)])}")
+        elif key == "frame":
+            lines.append(f"  frame: {value}          # rides this link; t/q are relative to it")
+        elif isinstance(value, (list, tuple, np.ndarray)):
+            lines.append(f"  {key}:")
+            lines += [f"    - {float(v)!r}" for v in np.asarray(value).ravel()]
+        else:
+            lines.append(f"  {key}: {value}")
     return "\n".join(lines) + "\n"

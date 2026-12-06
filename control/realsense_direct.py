@@ -23,6 +23,8 @@ import time
 
 import numpy as np
 
+from control.realsense_options import device_calibration, frame_meta
+
 DEFAULT_MAX_AGE = 1.0          # seconds; matches control/cameras.py
 
 
@@ -33,7 +35,11 @@ class CameraSpec:
                  fps: int = 15, depth: bool = False,
                  exposure_us: float | None = None, gain: float | None = None,
                  auto_exposure: bool | None = None,
-                 calibration: str | None = None):
+                 calibration: str | None = None,
+                 ir: bool = False, emitter: bool | None = None,
+                 ir_auto_exposure: bool | None = None,
+                 ir_exposure_us: float | None = None, ir_gain: float | None = None,
+                 **image_options):
         """depth defaults OFF, matching control/launch_cameras.launch.py.
 
         Nothing in the pi0.5 pipeline reads depth -- its observation is two RGB
@@ -62,11 +68,37 @@ class CameraSpec:
         # consumer that needs the camera's pose (the pi0.5 panel's trajectory
         # overlay) can find the right entry instead of guessing by name.
         self.calibration = calibration
+        # Also stream the left/right IR pair (y8, same size/rate as colour), for
+        # a stereo-depth consumer such as scripts/live_ffs_pcd.py (via the
+        # server's /stereo). Off by default: it is two more streams on the bus
+        # and nothing in the policy path reads them. Also enables the matching
+        # factory calibration (IR intrinsics, baseline, IR->colour) in stereo().
+        self.ir = bool(ir)
+        # IR dot projector: None = leave the device default. It adds texture
+        # that helps stereo, and shows up as dots in the IR images.
+        self.emitter = emitter
+        # Separate exposure for a D455's stereo module (the IR imagers), as
+        # written by record/tune_cameras.py: it is a different sensor from the
+        # RGB camera with its own gain scale (16 = 1x there, 64 is RGB's
+        # default), so RGB's settings over-expose it. All None = the stereo
+        # module takes the RGB settings above. Ignored on a D405, whose colour
+        # and IR come off one sensor.
+        self.ir_exposure_us = ir_exposure_us
+        self.ir_gain = ir_gain
+        self.ir_auto_exposure = (False if (ir_auto_exposure is None and ir_exposure_us is not None)
+                                 else ir_auto_exposure)
+        # White balance, brightness, contrast, ... and laser power: the keys of
+        # control/realsense_options.py, None / absent = leave the device as is.
+        from control.realsense_options import IMAGE_KEYS
+        unknown = sorted(set(image_options) - set(IMAGE_KEYS))
+        if unknown:
+            raise TypeError(f"camera {name!r}: unknown setting(s) {unknown}")
+        self.image_options = {k: v for k, v in image_options.items() if v is not None}
 
     def __repr__(self):
         return (f"CameraSpec({self.name!r}, {self.serial!r}, "
                 f"{self.width}x{self.height}@{self.fps}"
-                f"{'+depth' if self.depth else ''}"
+                f"{'+depth' if self.depth else ''}{'+ir' if self.ir else ''}"
                 f"{'' if self.exposure_us is None else f', {self.exposure_us:.0f}us'})")
 
 
@@ -79,6 +111,18 @@ class _Stream:
         self.auto_reset = auto_reset
         self.rgb = None
         self.depth = None
+        self.ir_left = None
+        self.ir_right = None
+        self.stereo_calib = None
+        # For a recorder (RealsenseCameras.frameset): the colour frame's device
+        # timestamp [ms] and frame number, the factory calibration in the
+        # pedal recorder's schema, the model name, and what the sensors report.
+        self.rgb_ts_ms = None
+        self.frame_no = None
+        self.device_calibration = None
+        self.model = None
+        self.sensor_meta = {}
+        self._rgb_100us = False
         self.rgb_stamp = None
         self.depth_stamp = None
         self.error = None
@@ -120,46 +164,99 @@ class _Stream:
         if self.spec.depth:
             cfg.enable_stream(rs.stream.depth, self.spec.width, self.spec.height,
                               rs.format.z16, self.spec.fps)
+        if self.spec.ir:
+            for index in (1, 2):
+                cfg.enable_stream(rs.stream.infrared, index, self.spec.width,
+                                  self.spec.height, rs.format.y8, self.spec.fps)
         pipe = rs.pipeline()
         profile = pipe.start(cfg)
         self._pipe = pipe
         self._apply_options(profile)
+        if self.spec.ir:
+            self.stereo_calib = self._read_stereo_calib(profile)
+        try:
+            dev = profile.get_device()
+            self.model = dev.get_info(rs.camera_info.name)
+            # The RGB sensor of a D455 reports exposure in 100 us units.
+            self._rgb_100us = any(s.get_info(rs.camera_info.name) == "RGB Camera"
+                                  for s in dev.query_sensors())
+            self.device_calibration = device_calibration(profile, self.spec)
+        except Exception as e:
+            print(f"[realsense] {self.spec.name}: could not read device calibration: {e}")
         # Align depth to colour so a depth pixel matches its colour pixel.
         self._align = rs.align(rs.stream.color) if self.spec.depth else None
         return profile
+
+    def _read_stereo_calib(self, profile) -> dict:
+        """Factory calibration a stereo consumer needs, read off the device.
+
+        IR-left intrinsics, the IR1->IR2 baseline, colour intrinsics and
+        distortion, and the IR-left -> colour extrinsic (p_col = R @ p_ir + t).
+        """
+        import pyrealsense2 as rs
+
+        ir1 = profile.get_stream(rs.stream.infrared, 1).as_video_stream_profile()
+        ir2 = profile.get_stream(rs.stream.infrared, 2).as_video_stream_profile()
+        col = profile.get_stream(rs.stream.color).as_video_stream_profile()
+        i, c = ir1.get_intrinsics(), col.get_intrinsics()
+        e = ir1.get_extrinsics_to(col)
+        if self.spec.emitter is not None:
+            sensor = profile.get_device().first_depth_sensor()
+            if sensor.supports(rs.option.emitter_enabled):
+                sensor.set_option(rs.option.emitter_enabled, 1.0 if self.spec.emitter else 0.0)
+        return {
+            "K_ir": np.array([[i.fx, 0, i.ppx], [0, i.fy, i.ppy], [0, 0, 1]]),
+            "baseline": abs(ir1.get_extrinsics_to(ir2).translation[0]),
+            "K_col": np.array([[c.fx, 0, c.ppx], [0, c.fy, c.ppy], [0, 0, 1]]),
+            "dist_col": np.array(list(c.coeffs)[:5], dtype=np.float64),
+            "col_size": (c.width, c.height),
+            # The SDK's rotation is column-major.
+            "R_ir2col": np.asarray(e.rotation, dtype=np.float64).reshape(3, 3).T,
+            "t_ir2col": np.asarray(e.translation, dtype=np.float64),
+        }
 
     def _apply_options(self, profile):
         """Push exposure/gain onto every sensor that accepts them.
 
         The D405 has no separate RGB sensor -- its colour comes from the depth
         module -- so the option has to be applied per sensor rather than to a
-        named 'RGB Camera'.
+        named 'RGB Camera'. Where there is a separate RGB sensor (D455), the
+        stereo module takes the ir_* settings when any is given.
         """
         import pyrealsense2 as rs
+        from control.realsense_options import apply_image_options
 
         spec = self.spec
-        if spec.auto_exposure is None and spec.exposure_us is None and spec.gain is None:
+        apply_image_options(profile.get_device(), spec.image_options, f"realsense {spec.name}")
+        rgb = (spec.auto_exposure, spec.exposure_us, spec.gain)
+        ir = (spec.ir_auto_exposure, spec.ir_exposure_us, spec.ir_gain)
+        if all(v is None for v in ir):
+            ir = rgb
+        if all(v is None for v in rgb + ir):
             return
-        for sensor in profile.get_device().query_sensors():
+        sensors = profile.get_device().query_sensors()
+        separate = any(s.get_info(rs.camera_info.name) == "RGB Camera" for s in sensors)
+        for sensor in sensors:
             name = sensor.get_info(rs.camera_info.name)
+            auto_exposure, exposure_us, gain = ir if (separate and name == "Stereo Module") else rgb
             try:
-                if spec.auto_exposure is not None and sensor.supports(
+                if auto_exposure is not None and sensor.supports(
                         rs.option.enable_auto_exposure):
                     sensor.set_option(rs.option.enable_auto_exposure,
-                                      1.0 if spec.auto_exposure else 0.0)
-                if spec.exposure_us is not None and sensor.supports(rs.option.exposure):
+                                      1.0 if auto_exposure else 0.0)
+                if exposure_us is not None and sensor.supports(rs.option.exposure):
                     rng = sensor.get_option_range(rs.option.exposure)
                     # The RGB sensor counts exposure in 100 us units while the
                     # depth module counts microseconds; detect from the range
                     # rather than hardcoding per model.
-                    value = (spec.exposure_us / 100.0 if rng.max <= 10000
-                             else spec.exposure_us)
+                    value = (exposure_us / 100.0 if rng.max <= 10000
+                             else exposure_us)
                     value = max(rng.min, min(rng.max, value))
                     sensor.set_option(rs.option.exposure, value)
-                if spec.gain is not None and sensor.supports(rs.option.gain):
+                if gain is not None and sensor.supports(rs.option.gain):
                     rng = sensor.get_option_range(rs.option.gain)
                     sensor.set_option(rs.option.gain,
-                                      max(rng.min, min(rng.max, spec.gain)))
+                                      max(rng.min, min(rng.max, gain)))
             except Exception as e:
                 print(f"[realsense] {spec.name} [{name}]: could not set options: {e}")
 
@@ -215,12 +312,25 @@ class _Stream:
                 time.sleep(0.002)
                 continue
 
+            ir_l = ir_r = f1 = None
+            if self.spec.ir:
+                # Off the raw frameset: the IR pair stays in its own (left IR)
+                # frame, whatever alignment does to depth below.
+                f1, f2 = frames.get_infrared_frame(1), frames.get_infrared_frame(2)
+                if f1 and f2:
+                    ir_l = np.asanyarray(f1.get_data()).copy()
+                    ir_r = np.asanyarray(f2.get_data()).copy()
             if self._align is not None:
                 frames = self._align.process(frames)
             color = frames.get_color_frame()
             if not color:
                 continue
             rgb = np.asanyarray(color.get_data())
+            ts_ms, frame_no = color.get_timestamp(), color.get_frame_number()
+            try:
+                meta = frame_meta(color, f1 if ir_l is not None else None, self._rgb_100us)
+            except Exception:
+                meta = {}
             depth_frame = frames.get_depth_frame() if self.spec.depth else None
             depth = np.asanyarray(depth_frame.get_data()) if depth_frame else None
 
@@ -229,9 +339,12 @@ class _Stream:
             with self._lock:
                 self.rgb = rgb
                 self.rgb_stamp = now
+                self.rgb_ts_ms, self.frame_no, self.sensor_meta = ts_ms, frame_no, meta
                 if depth is not None:
                     self.depth = depth
                     self.depth_stamp = now
+                if ir_l is not None:
+                    self.ir_left, self.ir_right = ir_l, ir_r
                 self.frames += 1
 
     def _hardware_reset(self):
@@ -250,6 +363,7 @@ class _Stream:
     def snapshot(self) -> dict:
         with self._lock:
             return {"rgb": self.rgb, "depth": self.depth,
+                    "ir_left": self.ir_left, "ir_right": self.ir_right,
                     "rgb_stamp": self.rgb_stamp, "error": self.error,
                     "resets": self.resets, "frames": self.frames,
                     "gave_up": self.gave_up}
@@ -292,6 +406,58 @@ class RealsenseCameras:
         if d is None:
             return None
         return d.astype(np.float32) / self.depth_scale if meters else d
+
+    def stereo(self, name: str, max_age: float | None = None) -> dict | None:
+        """IR left/right + colour from ONE frameset, its stamp, and the stereo
+        calibration -- or None if the camera is stale or not streaming IR."""
+        st = self._streams.get(name)
+        if st is None or not st.spec.ir or self.is_stale(name, max_age):
+            return None
+        with st._lock:
+            if st.ir_left is None or st.stereo_calib is None:
+                return None
+            return {"ir_left": st.ir_left, "ir_right": st.ir_right, "rgb": st.rgb,
+                    "stamp": st.rgb_stamp, "calib": st.stereo_calib,
+                    "calibration": st.spec.calibration or name}
+
+    def frameset(self, name: str, max_age: float | None = None, ir: bool = True) -> dict | None:
+        """Everything one frameset of a camera holds, for a recorder: colour,
+        the IR pair if the camera streams it (and `ir`), the host arrival time,
+        and the colour frame's device timestamp [ms] and frame number. None if
+        the camera is stale. Unlike stereo() this serves colour-only cameras."""
+        st = self._streams.get(name)
+        if st is None or self.is_stale(name, max_age):
+            return None
+        with st._lock:
+            if st.rgb is None:
+                return None
+            has_ir = ir and st.spec.ir and st.ir_left is not None
+            return {"rgb": st.rgb, "ir_left": st.ir_left if has_ir else None,
+                    "ir_right": st.ir_right if has_ir else None, "stamp": st.rgb_stamp,
+                    "ts_ms": st.rgb_ts_ms, "frame_no": st.frame_no}
+
+    def frame_no(self, name: str):
+        """Device frame number of the newest colour frame (None before the first)."""
+        st = self._streams.get(name)
+        return None if st is None else st.frame_no
+
+    def info(self) -> dict:
+        """Per camera: how it is configured, the device's factory calibration
+        (pedal recorder schema) and what its sensors last reported."""
+        out = {}
+        for name, st in self._streams.items():
+            s = st.spec
+            with st._lock:
+                out[name] = {"serial": s.serial, "model": st.model, "width": s.width,
+                             "height": s.height, "fps": s.fps, "ir": s.ir, "emitter": s.emitter,
+                             "calibration": s.calibration or name,
+                             "device_calibration": st.device_calibration,
+                             "sensors": dict(st.sensor_meta)}
+        return out
+
+    def stereo_cameras(self) -> list[str]:
+        """Cameras configured with ir: true."""
+        return [n for n in self.camera_names if self.specs[n].ir]
 
     def ready_cameras(self) -> list[str]:
         return [n for n in self.camera_names if not self.is_stale(n)]
@@ -341,6 +507,7 @@ class RealsenseCameras:
         for st in self._streams.values():
             with st._lock:
                 st.rgb = st.depth = st.rgb_stamp = st.depth_stamp = None
+                st.ir_left = st.ir_right = None
 
     def destroy_node(self):
         """Named for CameraHub compatibility."""
@@ -420,7 +587,22 @@ CAMERAS_FILE = None            # set lazily to avoid a pathlib import at module 
 
 
 def config_path():
+    """config/cameras.yaml, or $CRISP_CAMERAS_CONFIG when set.
+
+    config/cameras.yaml is the one camera configuration. The override only
+    exists to re-run a recorded camera setup (an episode's
+    meta/camera_config.yaml) or a throwaway test file.
+    """
+    import os
     from pathlib import Path
+    override = os.environ.get("CRISP_CAMERAS_CONFIG")
+    if override:
+        path = Path(override).expanduser()
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parent.parent / path
+        if not path.exists():
+            raise FileNotFoundError(f"CRISP_CAMERAS_CONFIG={override}: no such file")
+        return path
     return Path(__file__).resolve().parent.parent / "config" / "cameras.yaml"
 
 

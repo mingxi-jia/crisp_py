@@ -1,0 +1,6 @@
+{
+  "_comment": "drawer_sort with free-drive (zero stiffness), same cameras as candy_sort. ./scripts/start_all.sh --config drawer_sort_programming. No ff-force-z: with zero stiffness an unopposed wrench drifts the arm.",
+  "controller": "fci_programming",
+  "task": "drawer_sort",
+  "home": true
+}

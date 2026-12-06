@@ -1,0 +1,7 @@
+{
+  "_comment": "candy_sort with the capped-force correction controller (CR-DAgger style human corrections). ./scripts/start_all.sh --config candy_sort_correction. No integral: it would wind up against a human push.",
+  "controller": "correction",
+  "task": "candy_sort",
+  "home": true,
+  "ff-force-z": -2
+}
